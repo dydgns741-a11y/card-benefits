@@ -7,6 +7,12 @@ const txText = (t) => norm(`${t.name}|${t.cat}|${t.sub}`);
 
 export const txKey = (t) => [t.date, t.time, t.name, t.amount, t.method].join('|');
 
+export const belongsTo = (card, t) => t.cardId === card.id || card.methods.includes(t.method);
+
+/** 문자로 온 결제가 파일이나 버튼으로 이미 들어와 있는지 본다. 문자끼리는 시각까지 같아야 같은 결제다. */
+export const alreadyLogged = (card, txs, x) => txs.some((t) => belongsTo(card, t)
+  && t.date === x.date && t.amount === x.amount && (!t.sms || (t.time === x.time && t.name === x.name)));
+
 export function parseWon(s) {
   const v = String(s ?? '').replace(/[,\s원]/g, '');
   if (!v) return null;
@@ -27,7 +33,7 @@ export function netCancellations(txs) {
   const out = [];
   for (const t of txs) {
     if (t.amount < 0) {
-      const i = out.findLastIndex((o) => o.amount === -t.amount && o.name === t.name && o.method === t.method && o.cardId === t.cardId);
+      const i = out.findLastIndex((o) => o.amount === -t.amount && o.name === t.name);
       if (i >= 0) { out.splice(i, 1); continue; }
     }
     out.push(t);
@@ -54,7 +60,7 @@ export function countsForPerformance(card, t, overrides = {}) {
 
 export function cardStatus(card, allTxs, month, overrides = {}) {
   const mine = netCancellations(allTxs
-    .filter((t) => t.cardId === card.id || card.methods.includes(t.method))
+    .filter((t) => belongsTo(card, t))
     .sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1)));
   const inMonth = (m) => mine.filter((t) => t.date.startsWith(m));
   const spent = (m) => inMonth(m).reduce((s, t) => s + (countsForPerformance(card, t, overrides) ? t.amount : 0), 0);

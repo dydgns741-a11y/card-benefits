@@ -1,8 +1,9 @@
 import { importFile, PasswordError } from './importer.js';
 import {
-  cardStatus, countsForPerformance, describePlace, mergeImport, parseWon, parseWonList, recommend, toIcs, txKey, upcoming, words,
+  alreadyLogged, cardStatus, countsForPerformance, describePlace, mergeImport, parseWon, parseWonList, recommend, toIcs, txKey, upcoming, words,
 } from './core.js';
 import { demoState } from './demo.js';
+import { parseSms } from './sms.js';
 
 const KEY = 'card-benefits';
 const EMPTY = { v: 1, cards: [], txs: [], events: [], overrides: {}, importedAt: null };
@@ -128,6 +129,7 @@ const views = {
     return `<h1>${+today().slice(5, 7)}월 예상 혜택 <span class="num">${won(got)}</span></h1>
       <p class="mute">${last ? `${md(last)} 결제까지 반영했어요.` : '아직 올린 파일이 없어요.'}${manual ? ` 직접 기록한 ${manual}건도 포함했어요.` : ''} 실제 청구 금액과 다를 수 있어요.</p>
       ${demoBanner()}
+      <button data-act="sms">결제 문자 붙여넣기</button>
       ${soon.length ? `<div class="panel">${soon.map((x) => `<div class="row"><span>${esc(x.title)}</span><b>${dday(x.days)}</b></div>`).join('')}</div>` : ''}
       ${list.map(cardPanel).join('')}
       ${unregisteredPanel()}`;
@@ -249,6 +251,25 @@ function editEvent(e = {}) {
     ${e.id ? '<button type="button" class="danger" data-act="delete-event">삭제</button>' : ''}</div></form>`);
 }
 
+function openSms() {
+  if (state.demo) return toast('예시를 먼저 지워 주세요.');
+  if (!state.cards.length) return toast('관리 화면에서 카드를 먼저 등록해 주세요.');
+  openSheet(`<form data-form="sms"><h2>결제 문자 붙여넣기</h2>
+    <label>카드 승인 문자<small>여러 개를 한 번에 붙여넣어도 돼요.</small><textarea name="text" rows="8" required></textarea></label>
+    <div id="sms-found"></div>
+    <div class="actions"><button class="main">기록하기</button><button type="button" data-act="close">취소</button></div></form>`);
+}
+
+function renderSms(text) {
+  const { items, failed } = parseSms(text, today());
+  $('#sms-found').innerHTML = items.map((x, i) => {
+    const known = state.cards.find((c) => x.tag && c.smsTags?.includes(x.tag));
+    return `<fieldset><legend>${esc(x.name)}</legend><p class="num">${md(x.date)} ${x.time} · ${x.amount < 0 ? '취소 ' : ''}${won(Math.abs(x.amount))}</p>
+      <label>${esc(x.tag || '카드')}<select name="card${i}" required>${known ? '' : '<option value="">어떤 카드인지 골라 주세요</option>'}
+      ${state.cards.map((c) => `<option value="${esc(c.id)}" ${c === known ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></fieldset>`;
+  }).join('') + (failed ? `<p class="warn">${failed}건은 승인 문자로 읽지 못했어요.</p>` : '');
+}
+
 function showTxs(id) {
   const s = statuses().find((x) => x.card.id === id);
   openSheet(`<h2>${esc(s.card.name)} 이번 달 내역</h2>
@@ -279,6 +300,7 @@ function readCard(form) {
   if (tiers.some((t, i) => i && t <= tiers[i - 1])) throw new InputError('전월실적 구간은 작은 금액부터 적어 주세요.');
   return {
     id: form.dataset.id || newId(), name: f.get('name').trim(),
+    smsTags: state.cards.find((c) => c.id === form.dataset.id)?.smsTags || [],
     methods: f.getAll('method'), tiers, totalCaps: moneyList(f.get('totalCaps'), '카드 전체 월 한도'),
     exclude: words(f.get('exclude')), graceUntil: /^\d{4}-\d{2}$/.test(f.get('graceUntil')) ? f.get('graceUntil') : '',
     fee: money(f.get('fee'), '연회비'), feeMonth: +f.get('feeMonth') || null,
@@ -343,6 +365,28 @@ const forms = {
       $('[data-error]', form).textContent = e.message;
     }
   },
+  sms(form) {
+    const { items } = parseSms(form.text.value, today());
+    if (!items.length) return toast('읽을 수 있는 승인 문자가 없어요.');
+    const txs = [...state.txs], tags = {};
+    let added = 0;
+    items.forEach(({ tag, ...x }, i) => {
+      const card = state.cards.find((c) => c.id === form[`card${i}`].value);
+      if (tag) tags[tag] = card.id;
+      if (alreadyLogged(card, txs, x)) return;
+      txs.push({ ...x, ...describePlace(x.name, state.txs), id: newId(), manual: true, sms: true, cardId: card.id, method: '' });
+      added++;
+    });
+    txs.sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1));
+    // 문자의 카드 표시를 카드에 기억해 두고 다음부터 자동으로 고른다.
+    const cards = state.cards.map((c) => ({
+      ...c, smsTags: [...(c.smsTags || []).filter((t) => !(t in tags)), ...Object.keys(tags).filter((t) => tags[t] === c.id)],
+    }));
+    if (!save({ txs, cards })) return;
+    sheet.close();
+    const skipped = items.length - added;
+    toast(`${added}건을 기록했어요.${skipped ? ` 이미 있는 ${skipped}건은 뺐어요.` : ''}`);
+  },
   event(form) {
     const f = new FormData(form);
     const item = { id: form.dataset.id || newId(), title: f.get('title').trim(), kind: f.get('kind'), date: f.get('date') };
@@ -356,6 +400,7 @@ const acts = {
   'clear-demo': () => save({ ...EMPTY, demo: false }),
   quick: (b) => { query = b.dataset.q; $('#q').value = query; renderResult(); },
   txs: (b) => showTxs(b.dataset.id),
+  sms: openSms,
   paid: (b) => {
     const card = state.cards.find((c) => c.id === b.dataset.id), now = new Date();
     const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -391,6 +436,7 @@ document.addEventListener('submit', (e) => {
   forms[e.target.dataset.form](e.target);
 });
 document.addEventListener('input', (e) => {
+  if (e.target.form?.dataset.form === 'sms' && e.target.name === 'text') { renderSms(e.target.value); return; }
   if (e.target.id === 'q') query = e.target.value;
   else if (e.target.id === 'amt') amountText = e.target.value;
   else return;
