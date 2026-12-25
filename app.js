@@ -1,0 +1,404 @@
+import { importFile, PasswordError } from './importer.js';
+import {
+  cardStatus, countsForPerformance, mergeImport, parseWon, parseWonList, recommend, toIcs, txKey, upcoming, words,
+} from './core.js';
+import { demoState } from './demo.js';
+
+const KEY = 'card-benefits';
+const EMPTY = { v: 1, cards: [], txs: [], events: [], overrides: {}, importedAt: null };
+const DEFAULT_EXCLUDE = '상품권, 선불카드, 관리비, 국세, 지방세, 등록금, 연회비, 수수료, 현금서비스, 카드론';
+
+const $ = (s, root = document) => root.querySelector(s);
+const view = $('#view'), sheet = $('#sheet');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const won = (n) => `${Math.round(n).toLocaleString('ko-KR')}원`;
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const md = (date) => `${+date.slice(5, 7)}월 ${+date.slice(8, 10)}일`;
+const newId = () => crypto.randomUUID();
+
+let state = load();
+let tab = 'home';
+let query = '', amountText = '';
+
+function load() {
+  try {
+    return { ...EMPTY, ...JSON.parse(localStorage.getItem(KEY)) };
+  } catch {
+    return { ...EMPTY };
+  }
+}
+function save(next) {
+  const merged = { ...state, ...next };
+  try {
+    localStorage.setItem(KEY, JSON.stringify(merged));
+  } catch {
+    toast('저장 공간이 부족해서 저장하지 못했어요.');
+    return false;
+  }
+  state = merged;
+  render();
+  return true;
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('on'), 3500);
+}
+
+const statuses = () => state.cards.map((c) => cardStatus(c, state.txs, today().slice(0, 7), state.overrides));
+const bar = (v, max) => {
+  const pct = max > 0 ? Math.max(0, Math.min(100, (v / max) * 100)) : 0;
+  return `<div class="bar ${pct >= 100 ? 'full' : ''}"><i style="width:${pct}%"></i></div>`;
+};
+
+/* ---------- 화면 ---------- */
+
+const importForm = () => `
+  <form class="panel" data-form="import">
+    <h3>뱅크샐러드 파일 올리기</h3>
+    <p class="mute">뱅크샐러드 설정의 "데이터 내보내기"에서 파일로 받은 뒤 그대로 올리세요. 파일은 이 기기 안에서만 읽어요.</p>
+    <label>파일 (zip 또는 xlsx)<input type="file" name="file" accept=".zip,.xlsx" required></label>
+    <label>파일 비밀번호<small>내보낼 때 정한 비밀번호예요. 저장하지 않아요.</small><input type="password" name="password" autocomplete="off"></label>
+    <button class="main">올리기</button>
+  </form>`;
+
+const demoBanner = () => state.demo ? `
+  <div class="panel"><p>지금은 <b>예시 데이터</b>예요. 실제 카드 혜택이 아니에요.</p>
+  <button data-act="clear-demo">예시 지우고 시작하기</button></div>` : '';
+
+function performanceText(s) {
+  if (!s.card.tiers.length) return '실적 조건이 없는 카드예요.';
+  if (s.nextMin === null) return '가장 높은 실적 구간까지 채웠어요.';
+  const reached = s.nextTier >= 0 ? `${won(s.card.tiers[s.nextTier])} 구간은 채웠어요. ` : '';
+  return `${reached}<b>${won(s.toNext)}</b> 더 쓰면 다음 달 ${won(s.nextMin)} 구간이에요.`;
+}
+
+function cardPanel(s) {
+  const { card } = s;
+  const applied = s.tier < 0 ? '<span class="warn">지난달 실적이 부족해 이번 달 혜택이 없어요</span>'
+    : !card.tiers.length ? '이번 달 혜택 적용 중'
+    : s.free && s.prev < card.tiers[0] ? '실적 조건 없이 혜택 적용 중'
+    : `지난달 ${won(s.prev)} 사용, ${won(card.tiers[s.tier])} 구간 적용 중`;
+  return `<section class="panel">
+    <div class="row"><h3>${esc(card.name)}</h3><span class="big num">${won(s.now)}</span></div>
+    ${card.tiers.length ? bar(s.now, s.nextMin ?? 1) : ''}
+    <p class="mute">${performanceText(s)}</p>
+    <p class="mute">${applied}${Number.isFinite(s.totalCap) && s.tier >= 0 ? `<br>카드 전체 한도 ${won(s.totalCap)} 중 ${won(s.totalUsed)} 받음` : ''}</p>
+    ${s.usage.filter((u) => u.active).map((u) => `<div class="benefit">
+      <div class="row"><span>${esc(u.benefit.name)}</span><span class="num">${Number.isFinite(u.cap)
+        ? (u.cap - u.used > 0 ? `${won(u.cap - u.used)} 남음` : '한도 다 씀') : `${won(u.used)} 받음`}</span></div>
+      ${Number.isFinite(u.cap) ? bar(u.used, u.cap) : ''}
+      ${u.benefit.maxCount ? `<span class="mute">${u.benefit.maxCount}회 중 ${u.count}회 사용</span>` : ''}
+    </div>`).join('')}
+    <div class="actions"><button data-act="txs" data-id="${esc(card.id)}">이번 달 내역</button><button data-act="edit-card" data-id="${esc(card.id)}">혜택 수정</button></div>
+  </section>`;
+}
+
+const unregistered = () => {
+  const known = new Set(state.cards.flatMap((c) => c.methods));
+  const count = new Map();
+  for (const t of state.txs) if (t.method && !known.has(t.method)) count.set(t.method, (count.get(t.method) || 0) + 1);
+  return [...count].sort((a, b) => b[1] - a[1]);
+};
+
+const unregisteredPanel = () => {
+  const list = unregistered();
+  return list.length ? `<h2>아직 등록하지 않은 결제수단</h2><ul class="list panel">${list.map(([m, n]) => `
+    <li class="row"><span>${esc(m)}<br><span class="mute">${n}건</span></span><button data-act="new-card" data-method="${esc(m)}">카드 등록</button></li>`).join('')}</ul>` : '';
+};
+
+const views = {
+  home() {
+    if (!state.cards.length && !state.txs.length) {
+      return `<h1>카드 혜택</h1><p class="mute">실적과 남은 한도를 한눈에 보고, 결제할 카드를 골라요.</p>
+        ${importForm()}<button class="link" data-act="demo">예시 데이터로 먼저 둘러보기</button>`;
+    }
+    const list = statuses();
+    const got = list.reduce((n, s) => n + s.totalUsed, 0);
+    const soon = upcoming(state.cards, state.events, today()).filter((x) => x.days >= 0 && x.days <= 14);
+    const last = state.txs.at(-1)?.date;
+    return `<h1>${+today().slice(5, 7)}월 예상 혜택 <span class="num">${won(got)}</span></h1>
+      <p class="mute">${last ? `${md(last)} 결제까지 반영했어요.` : '아직 결제내역이 없어요.'} 실제 청구 금액과 다를 수 있어요.</p>
+      ${demoBanner()}
+      ${soon.length ? `<div class="panel">${soon.map((x) => `<div class="row"><span>${esc(x.title)}</span><b>${dday(x.days)}</b></div>`).join('')}</div>` : ''}
+      ${list.map(cardPanel).join('')}
+      ${unregisteredPanel()}`;
+  },
+
+  pick() {
+    const names = [...new Set(state.cards.flatMap((c) => c.benefits.map((b) => b.keywords[0])).filter(Boolean))];
+    return `<h1>어떤 카드로 결제할까요?</h1>${demoBanner()}
+      <label>가맹점이나 업종<input id="q" value="${esc(query)}" placeholder="스타벅스, 주유, 마트" enterkeyhint="done" autocomplete="off"></label>
+      <label>결제 금액<input id="amt" value="${esc(amountText)}" placeholder="비워 두면 1만원으로 계산" inputmode="decimal" autocomplete="off"></label>
+      <div class="actions">${names.map((n) => `<button data-act="quick" data-q="${esc(n)}">${esc(n)}</button>`).join('')}</div>
+      <div id="result"></div>`;
+  },
+
+  dates() {
+    const list = upcoming(state.cards, state.events, today());
+    return `<h1>챙길 일정</h1><p class="mute">캘린더에 넣으면 7일 전과 1일 전에 아이폰이 알려 줘요.</p>${demoBanner()}
+      ${list.length ? `<ul class="list panel">${list.map((x) => `<li>
+        <div class="row"><b>${esc(x.title)}</b><b class="${x.days >= 0 && x.days <= 7 ? 'warn' : ''}">${dday(x.days)}</b></div>
+        <div class="row"><span class="mute">${esc(x.kind)} · ${x.date.replaceAll('-', '.')}${x.amount ? ` · ${won(x.amount)}` : ''}</span>
+        ${x.event ? `<button class="link" data-act="edit-event" data-id="${esc(x.id)}">수정</button>` : ''}</div></li>`).join('')}</ul>`
+        : '<p class="panel">등록한 일정이 없어요. 바우처 만료일이나 이벤트 마감일을 추가해 보세요. 연회비는 카드 정보에 월을 넣으면 자동으로 나와요.</p>'}
+      <div class="actions"><button class="main" data-act="new-event">일정 추가</button>
+      ${list.some((x) => x.days >= 0) ? '<button data-act="ics">캘린더에 넣기</button>' : ''}</div>`;
+  },
+
+  manage() {
+    return `<h1>관리</h1>${demoBanner()}
+      ${state.importedAt ? `<p class="mute">마지막으로 올린 날 ${state.importedAt.replaceAll('-', '.')} · 결제 ${state.txs.length.toLocaleString()}건</p>` : ''}
+      ${importForm()}
+      <h2>내 카드</h2>
+      ${state.cards.length ? `<ul class="list panel">${state.cards.map((c) => `<li class="row"><span>${esc(c.name)}<br><span class="mute">혜택 ${c.benefits.length}개</span></span>
+        <button data-act="edit-card" data-id="${esc(c.id)}">수정</button></li>`).join('')}</ul>` : '<p class="mute">등록한 카드가 없어요.</p>'}
+      <button data-act="new-card">카드 직접 추가</button>
+      ${unregisteredPanel()}
+      <h2>백업</h2>
+      <p class="mute">데이터는 이 기기에만 있어요. 폰을 바꾸거나 앱을 지우기 전에 백업하세요. 백업 파일에는 결제내역이 그대로 들어 있어요.</p>
+      <div class="actions"><button data-act="backup">백업 파일 저장</button>
+      <button data-act="restore">백업 불러오기</button><input type="file" id="restore" accept=".json,application/json" hidden>
+      <button class="danger" data-act="wipe">모두 지우기</button></div>`;
+  },
+};
+
+const dday = (n) => (n === 0 ? '오늘' : n > 0 ? `${n}일 남음` : '지남');
+
+function render() {
+  view.innerHTML = views[tab]();
+  document.querySelectorAll('nav button').forEach((b) => {
+    if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+  if (tab === 'pick') renderResult();
+}
+
+function renderResult() {
+  const box = $('#result');
+  if (!state.cards.length) { box.innerHTML = '<p class="panel">먼저 관리 화면에서 카드를 등록해 주세요.</p>'; return; }
+  if (!query.trim()) { box.innerHTML = ''; return; }
+  const typed = parseWon(amountText);
+  if (Number.isNaN(typed)) { box.innerHTML = '<p class="warn">금액은 15000이나 1만5천처럼 적어 주세요.</p>'; return; }
+  const list = recommend(statuses(), query, typed || 10000, state.txs);
+  box.innerHTML = `<ul class="list panel">${list.map((r, i) => `<li>
+    <div class="row"><b class="${i ? '' : 'big'}">${esc(r.status.card.name)}</b><b class="num ${i ? '' : 'big'}">${r.gain ? `${won(r.gain)} 혜택` : '혜택 없음'}</b></div>
+    <span class="mute">${esc(r.why)}${r.reaches ? '. 이 결제로 다음 실적 구간을 채워요' : r.fills ? `. 다음 구간까지 ${won(r.status.toNext)}` : ''}</span></li>`).join('')}</ul>`;
+}
+
+/* ---------- 입력창 ---------- */
+
+function openSheet(html) {
+  sheet.innerHTML = html;
+  if (!sheet.open) sheet.showModal();
+  sheet.scrollTop = 0;
+}
+
+const list = (a) => (a || []).map((n) => (n % 10000 === 0 && n ? `${n / 10000}만` : n)).join(', ');
+
+const benefitFields = (b = {}) => `<fieldset data-benefit data-id="${esc(b.id || '')}"><legend>혜택</legend>
+  <label>혜택 이름<input name="bname" value="${esc(b.name)}" placeholder="카페 50% 할인" required></label>
+  <label>해당 가맹점·업종<small>쉼표로 구분해요. 가맹점 이름과 뱅크샐러드 분류에서 찾아요.</small><textarea name="keywords" rows="2" required>${esc((b.keywords || []).join(', '))}</textarea></label>
+  <div class="two">
+    <label>할인 방식<select name="type"><option value="rate">비율 (%)</option><option value="flat" ${b.type === 'flat' ? 'selected' : ''}>정액 (원)</option></select></label>
+    <label>할인 값<input name="value" value="${esc(b.value)}" inputmode="decimal" required></label>
+    <label>최소 결제금액<input name="minPay" value="${esc(b.minPay || '')}"></label>
+    <label>1회 최대 할인<input name="perTx" value="${esc(b.perTx || '')}"></label>
+  </div>
+  <label>월 한도<small>실적 구간 순서대로 적어요. 예: 5천, 1만. 비우면 한도 없음</small><input name="caps" value="${esc(list(b.caps))}"></label>
+  <label>월 최대 횟수<input name="maxCount" value="${esc(b.maxCount || '')}" inputmode="numeric"></label>
+  <label class="check"><input type="checkbox" name="noCount" ${b.noCount ? 'checked' : ''}>할인받은 결제는 실적에서 빠져요</label>
+  <label class="check"><input type="checkbox" name="noPerf" ${b.noPerf ? 'checked' : ''}>실적이 부족해도 받을 수 있어요</label>
+  <button type="button" class="danger" data-act="drop-benefit">이 혜택 빼기</button></fieldset>`;
+
+function editCard(card) {
+  const methods = [...new Set([...card.methods, ...unregistered().map(([m]) => m)])];
+  openSheet(`<form data-form="card" data-id="${esc(card.id || '')}">
+    <h2>${card.id ? '카드 수정' : '카드 등록'}</h2>
+    <label>카드 이름<input name="name" value="${esc(card.name)}" required></label>
+    ${methods.length ? `<fieldset><legend>뱅크샐러드 결제수단</legend>${methods.map((m) => `<label class="check"><input type="checkbox" name="method" value="${esc(m)}" ${card.methods.includes(m) ? 'checked' : ''}>${esc(m)}</label>`).join('')}</fieldset>` : ''}
+    <label>전월실적 구간<small>예: 30만, 60만. 조건이 없으면 비워 두세요.</small><input name="tiers" value="${esc(list(card.tiers))}"></label>
+    <label>카드 전체 월 한도<small>여러 혜택을 합친 한도가 있을 때만, 구간 순서대로 적어요.</small><input name="totalCaps" value="${esc(list(card.totalCaps))}"></label>
+    <label>실적에서 빠지는 항목<small>쉼표로 구분해요. 카드 설명서에 맞게 고쳐 주세요.</small><textarea name="exclude" rows="3">${esc(card.exclude.join(', '))}</textarea></label>
+    <label>신규 발급 실적 면제<small>이 달까지는 실적이 없어도 혜택을 줘요.</small><input type="month" name="graceUntil" value="${esc(card.graceUntil)}" placeholder="2027-01"></label>
+    <div class="two"><label>연회비<input name="fee" value="${esc(card.fee || '')}"></label>
+    <label>연회비 청구월<input type="number" name="feeMonth" min="1" max="12" value="${esc(card.feeMonth || '')}"></label></div>
+    <div id="benefits">${card.benefits.map(benefitFields).join('')}</div>
+    <button type="button" data-act="add-benefit">혜택 추가</button>
+    <p class="warn" data-error></p>
+    <div class="actions"><button class="main">저장</button><button type="button" data-act="close">취소</button>
+    ${card.id ? '<button type="button" class="danger" data-act="delete-card">카드 삭제</button>' : ''}</div></form>`);
+}
+
+function editEvent(e = {}) {
+  openSheet(`<form data-form="event" data-id="${esc(e.id || '')}"><h2>일정 ${e.id ? '수정' : '추가'}</h2>
+    <label>내용<input name="title" value="${esc(e.title)}" required placeholder="호텔 바우처 만료"></label>
+    <label>종류<select name="kind">${['이벤트', '바우처', '기타'].map((k) => `<option ${k === e.kind ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+    <label>마감일<input type="date" name="date" value="${esc(e.date)}" required></label>
+    <div class="actions"><button class="main">저장</button><button type="button" data-act="close">취소</button>
+    ${e.id ? '<button type="button" class="danger" data-act="delete-event">삭제</button>' : ''}</div></form>`);
+}
+
+function showTxs(id) {
+  const s = statuses().find((x) => x.card.id === id);
+  openSheet(`<h2>${esc(s.card.name)} 이번 달 내역</h2>
+    <p class="mute">체크한 결제만 실적에 들어가요. 카드사 앱과 다르면 직접 바꾸세요.</p>
+    ${s.txs.length ? s.txs.toReversed().map((t) => `<label class="check"><input type="checkbox" data-tx="${esc(txKey(t))}" ${countsForPerformance(s.card, t, state.overrides) ? 'checked' : ''}>
+      <span>${esc(t.name)}<small>${md(t.date)} · ${won(t.amount)} · ${esc(t.cat)}</small></span></label>`).join('') : '<p>이번 달 결제가 없어요.</p>'}
+    <div class="actions"><button data-act="close">닫기</button></div>`);
+}
+
+/* ---------- 저장 ---------- */
+
+class InputError extends Error {}
+const money = (s, label) => {
+  const n = parseWon(s);
+  if (Number.isNaN(n)) throw new InputError(`${label}: 금액을 읽지 못했어요. 300000이나 30만처럼 적어 주세요.`);
+  return n;
+};
+const moneyList = (s, label) => {
+  const a = parseWonList(s);
+  if (a.some(Number.isNaN)) throw new InputError(`${label}: 금액을 읽지 못했어요. 30만, 60만처럼 적어 주세요.`);
+  return a;
+};
+
+function readCard(form) {
+  const f = new FormData(form);
+  const tiers = moneyList(f.get('tiers'), '전월실적 구간');
+  if (tiers.some((t, i) => i && t <= tiers[i - 1])) throw new InputError('전월실적 구간은 작은 금액부터 적어 주세요.');
+  return {
+    id: form.dataset.id || newId(), name: f.get('name').trim(),
+    methods: f.getAll('method'), tiers, totalCaps: moneyList(f.get('totalCaps'), '카드 전체 월 한도'),
+    exclude: words(f.get('exclude')), graceUntil: /^\d{4}-\d{2}$/.test(f.get('graceUntil')) ? f.get('graceUntil') : '',
+    fee: money(f.get('fee'), '연회비'), feeMonth: +f.get('feeMonth') || null,
+    benefits: [...form.querySelectorAll('[data-benefit]')].map((box) => {
+      const g = (n) => $(`[name=${n}]`, box);
+      const name = g('bname').value.trim(), type = g('type').value;
+      const value = type === 'rate' ? Number(g('value').value.replace('%', '')) : money(g('value').value, name);
+      if (!(value > 0) || (type === 'rate' && value > 100)) throw new InputError(`${name}: 할인 값을 확인해 주세요.`);
+      const keywords = words(g('keywords').value);
+      if (!keywords.length) throw new InputError(`${name}: 해당 가맹점이나 업종을 적어 주세요.`);
+      return {
+        id: box.dataset.id || newId(), name, type, value, keywords,
+        minPay: money(g('minPay').value, name), perTx: money(g('perTx').value, name), caps: moneyList(g('caps').value, name),
+        maxCount: parseInt(g('maxCount').value, 10) || null, noCount: g('noCount').checked, noPerf: g('noPerf').checked,
+      };
+    }),
+  };
+}
+
+const upsert = (arr, item) => (arr.some((x) => x.id === item.id) ? arr.map((x) => (x.id === item.id ? item : x)) : [...arr, item]);
+
+async function shareFile(name, type, text) {
+  const file = new File([text], name, { type });
+  if (navigator.maxTouchPoints > 0 && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+const forms = {
+  async import(form) {
+    const button = $('button', form), file = form.file.files[0];
+    button.disabled = true;
+    button.textContent = '읽는 중';
+    try {
+      const { txs, foreign } = await importFile(await file.arrayBuffer(), form.password.value);
+      if (!txs.length) throw new Error('파일에 지출 내역이 없어요.');
+      const base = state.demo ? { ...EMPTY, demo: false } : {};
+      if (!save({ ...base, txs: mergeImport(state.demo ? [] : state.txs, txs), importedAt: today() })) return;
+      tab = 'home';
+      render();
+      scrollTo(0, 0);
+      toast(`결제 ${txs.length.toLocaleString()}건을 읽었어요.${foreign ? ` 외화 ${foreign}건은 뺐어요.` : ''}`);
+    } catch (e) {
+      toast(e.message);
+      if (e instanceof PasswordError) form.password.focus();
+    } finally {
+      button.disabled = false;
+      button.textContent = '올리기';
+    }
+  },
+  card(form) {
+    try {
+      const card = readCard(form);
+      if (save({ cards: upsert(state.cards, card) })) sheet.close();
+    } catch (e) {
+      if (!(e instanceof InputError)) throw e;
+      $('[data-error]', form).textContent = e.message;
+    }
+  },
+  event(form) {
+    const f = new FormData(form);
+    const item = { id: form.dataset.id || newId(), title: f.get('title').trim(), kind: f.get('kind'), date: f.get('date') };
+    if (save({ events: upsert(state.events, item) })) sheet.close();
+  },
+};
+
+const acts = {
+  tab: (b) => { tab = b.dataset.tab; render(); scrollTo(0, 0); },
+  demo: () => save(demoState(today())),
+  'clear-demo': () => save({ ...EMPTY, demo: false }),
+  quick: (b) => { query = b.dataset.q; $('#q').value = query; renderResult(); },
+  txs: (b) => showTxs(b.dataset.id),
+  'edit-card': (b) => editCard(state.cards.find((c) => c.id === b.dataset.id)),
+  'new-card': (b) => editCard({ name: b.dataset.method || '', methods: b.dataset.method ? [b.dataset.method] : [], tiers: [], totalCaps: [], exclude: words(DEFAULT_EXCLUDE), benefits: [] }),
+  'add-benefit': () => $('#benefits').insertAdjacentHTML('beforeend', benefitFields()),
+  'drop-benefit': (b) => b.closest('fieldset').remove(),
+  'delete-card': (b) => {
+    if (confirm('이 카드와 혜택 설정을 삭제할까요?') && save({ cards: state.cards.filter((c) => c.id !== b.form.dataset.id) })) sheet.close();
+  },
+  'new-event': () => editEvent(),
+  'edit-event': (b) => editEvent(state.events.find((e) => e.id === b.dataset.id)),
+  'delete-event': (b) => { if (save({ events: state.events.filter((e) => e.id !== b.form.dataset.id) })) sheet.close(); },
+  close: () => sheet.close(),
+  ics: () => shareFile('card-benefits.ics', 'text/calendar',
+    toIcs(upcoming(state.cards, state.events, today()).filter((x) => x.days >= 0), new Date().toISOString().replace(/[-:]|\.\d+/g, ''))),
+  backup: () => shareFile(`card-benefits-${today()}.json`, 'application/json', JSON.stringify(state)),
+  restore: () => $('#restore').click(),
+  wipe: () => { if (confirm('카드, 결제내역, 일정을 이 기기에서 모두 지울까요? 되돌릴 수 없어요.')) save({ ...EMPTY, demo: false }); },
+};
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]');
+  if (b) acts[b.dataset.act](b);
+});
+document.addEventListener('submit', (e) => {
+  e.preventDefault();
+  forms[e.target.dataset.form](e.target);
+});
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'q') query = e.target.value;
+  else if (e.target.id === 'amt') amountText = e.target.value;
+  else return;
+  renderResult();
+});
+document.addEventListener('change', async (e) => {
+  if (e.target.dataset.tx) {
+    save({ overrides: { ...state.overrides, [e.target.dataset.tx]: e.target.checked } });
+  } else if (e.target.id === 'restore' && e.target.files[0]) {
+    try {
+      const data = JSON.parse(await e.target.files[0].text());
+      if (data.v !== 1 || ![data.cards, data.txs, data.events].every(Array.isArray)) throw new Error();
+      if (confirm('지금 데이터를 백업 내용으로 바꿀까요?') && save({ ...EMPTY, demo: false, ...data })) toast('백업을 불러왔어요.');
+    } catch {
+      toast('이 앱의 백업 파일이 아니에요.');
+    }
+  }
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !sheet.open && tab === 'home') render(); });
+
+render();
+navigator.storage?.persist?.();
+navigator.serviceWorker?.register('sw.js');
