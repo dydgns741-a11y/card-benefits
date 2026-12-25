@@ -401,4 +401,4 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && !s
 
 render();
 navigator.storage?.persist?.();
-navigator.serviceWorker?.register('sw.js');
+navigator.serviceWorker?.register('sw.js').catch(() => {}); // 실패해도 오프라인 기능만 빠진다
