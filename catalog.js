@@ -11,7 +11,8 @@ const COMMON = ['상품권', '기프트카드', '선불카드', '관리비', '�
 export const CATALOG = [
   {
     key: 'woori-all-infinite', name: 'ALL 우리카드 Infinite', aliases: ['ALL우리카드'],
-    tiers: [500000], totalCaps: [], fee: 500000,
+    tiers: [500000], totalCaps: [], fee: 500000, graceMonths: 1,
+    annual: [{ min: 10000000, reward: '다음 해 14,000포인트' }, { min: 20000000, reward: '보너스 5,000포인트' }],
     exclude: [...COMMON, '보육료', '유치원', '교통카드', '고속버스'],
     benefits: [
       { name: '아코르 호텔 5포인트', type: 'rate', value: perPoint(5), caps: [CAP_4000P], group: 'special',
@@ -26,7 +27,7 @@ export const CATALOG = [
   },
   {
     key: 'samsung-id-ev', name: '삼성 iD EV 카드', aliases: ['iDEV', '후불하이패스'],
-    tiers: [300000, 600000], totalCaps: [], fee: 15000,
+    tiers: [300000, 600000], totalCaps: [], fee: 15000, graceMonths: 1,
     exclude: [...COMMON, '하이패스', '통행료', '도로공사', '대중교통', '지하철', '버스', '택시', '납입금'],
     benefits: [
       { name: '전기차 충전', type: 'rate', value: [50, 70], caps: [20000, 30000],
@@ -56,6 +57,31 @@ export const CATALOG = [
 카페 추가 적립은 스타벅스, 투썸, 메가커피와 소상공인 카페만 돼요. 다른 프랜차이즈 카페는 실제보다 많이 계산될 수 있어요.
 적립에서 빠지는 항목은 확인하지 못해서 일반적인 기준을 넣었어요.
 출처: KB국민카드 이벤트 페이지, 헤럴드경제.`,
+  },
+  {
+    key: 'shinhan-narasarang-2026', name: '신한 나라사랑 체크', aliases: ['나라사랑'],
+    tiers: [100000, 200000, 500000, 700000, 1000000], totalCaps: [5000, 20000, 30000, 40000, 50000], fee: 0, graceMonths: 1,
+    exclude: [...COMMON, '수신료', '납입금'],
+    benefits: [
+      { name: '군마트 20% (3만원 이상)', type: 'rate', value: 20, minPay: 30000, caps: [100000], group: 'px', noPerf: true, outside: true, keywords: ['군마트', '국군복지단', 'P.X.'] },
+      { name: '군마트 20% (3만원 미만)', type: 'rate', value: 20, perTx: 1000, caps: [100000], group: 'px', noPerf: true, outside: true, keywords: ['군마트', '국군복지단', 'P.X.'] },
+      { name: '고속버스·철도 10%', type: 'rate', value: 10, caps: [3000], keywords: ['고속버스', 'KTX', '코레일', '한국철도공사'] },
+      { name: '카카오T 택시 10%', type: 'rate', value: 10, caps: [2000], keywords: ['카카오T', '카카오모빌리티'] },
+      { name: '버스·지하철 20%', type: 'rate', value: 20, caps: [5000], keywords: ['지하철', '시내버스', '대중교통', '후불교통', '티머니'] },
+      { name: '편의점 20%', type: 'rate', value: 20, perTx: 1000, maxCount: 5, caps: [5000], keywords: ['GS25', '지에스25', 'CU', '씨유'] },
+      { name: '커피 5%', type: 'rate', value: 5, perTx: 2000, maxCount: 3, caps: [6000], keywords: ['스타벅스', '이디야', '메가엠지씨', '메가MGC', '메가커피', '폴바셋', '컴포즈', '매머드', '빽다방'] },
+      { name: '배달의민족 5%', type: 'rate', value: 5, perTx: 1000, maxCount: 5, caps: [5000], keywords: ['배달의민족', '배민', '우아한형제들'] },
+      { name: 'OTT 10%', type: 'rate', value: 10, caps: [5000], keywords: ['넷플릭스', '티빙', '유튜브', 'YouTube'] },
+      { name: '무신사·29CM 10%', type: 'rate', value: 10, caps: [6000], keywords: ['무신사', '29CM'] },
+      { name: '휴대폰 요금 5%', type: 'rate', value: 5, maxCount: 1, caps: [5000], keywords: ['휴대폰', '통신요금', 'SK텔레콤', 'SKT', 'KT', 'LG유플러스', '엘지유플러스'] },
+      { name: '알라딘·YES24 5%', type: 'rate', value: 5, caps: [6000], keywords: ['알라딘', 'YES24', '예스24'] },
+      { name: '해외 1%', type: 'rate', value: 1, noPerf: true, outside: true, keywords: ['해외'] },
+    ],
+    note: `2026년에 새로 나온 나라사랑카드 조건이에요. 예전 카드에는 맞지 않을 수 있어요.
+편의점, 커피, 배달은 하루 한도가 있어요. 같은 날 여러 번 쓰면 실제보다 많이 계산될 수 있어요.
+편의점과 커피는 매장 결제만 되고, 네이버페이나 카카오페이, 키오스크 결제는 캐시백에서 빠져요. 휴대폰 요금은 자동이체만 돼요.
+전월실적 10만원이면 CGV 2D 영화를 월 1회 6,000원에, 30만원이면 에버랜드와 롯데월드를 반값에 볼 수 있어요.
+출처: 신한은행 안내 글(2026.10.16), 카드픽(2026.11.10).`,
   },
   {
     key: 'lotte-loca-split', name: 'LOCA 나누기 카드', aliases: ['LOCA나누기'],

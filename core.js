@@ -71,9 +71,9 @@ function gainsFor(s, text, amount) {
   let room = s.totalCap - s.totalUsed;
   const items = active.filter((u) => u === primary || u.benefit.stack).map((u) => {
     const spent = u.benefit.maxCount && u.count >= u.benefit.maxCount;
-    const left = Math.min(leftOf(s, u), room);
+    const left = u.benefit.outside ? leftOf(s, u) : Math.min(leftOf(s, u), room); // outside: 카드 전체 한도와 별개
     const got = spent ? 0 : Math.max(0, Math.min(rawBenefit(u.benefit, amount, s.tier), left));
-    room -= got;
+    if (!u.benefit.outside) room -= got;
     return { u, got, why: spent ? '이번 달 횟수를 다 썼어요' : left <= 0 ? '이번 달 한도를 다 썼어요' : '' };
   });
   return { items, locked: found.find((u) => !u.active) };
@@ -86,6 +86,16 @@ export function countsForPerformance(card, t, overrides = {}) {
   return !matching(card, txText(t), t.amount).some((b) => b.noCount);
 }
 
+/** 발급월부터 1년 단위로 채우는 연간 실적. */
+function annualProgress(card, mine, month, overrides) {
+  if (!card.annual?.length || !card.issued || card.issued > month) return null;
+  let from = card.issued;
+  while (shiftMonth(from, 12) <= month) from = shiftMonth(from, 12);
+  const txs = mine.filter((t) => t.date.slice(0, 7) >= from && t.date.slice(0, 7) <= month);
+  const spent = txs.reduce((n, t) => n + (countsForPerformance(card, t, overrides) ? t.amount : 0), 0);
+  return { from, to: shiftMonth(from, 11), spent, next: card.annual.find((a) => spent < a.min) ?? null, done: card.annual.filter((a) => spent >= a.min) };
+}
+
 export function cardStatus(card, allTxs, month, overrides = {}) {
   const mine = netCancellations(allTxs
     .filter((t) => belongsTo(card, t))
@@ -96,7 +106,8 @@ export function cardStatus(card, allTxs, month, overrides = {}) {
   const txs = inMonth(month);
   const prev = spent(shiftMonth(month, -1)), now = spent(month);
   const tierOf = (v) => card.tiers.findLastIndex((min) => v >= min);
-  const free = !card.tiers.length || (card.graceUntil && month <= card.graceUntil);
+  const graceUntil = card.graceUntil || (card.issued && card.graceMonths ? shiftMonth(card.issued, card.graceMonths) : '');
+  const free = !card.tiers.length || month <= graceUntil;
   const tier = free ? Math.max(0, tierOf(prev)) : tierOf(prev);
   const usable = (b) => tier >= 0 || b.noPerf;
 
@@ -106,12 +117,17 @@ export function cardStatus(card, allTxs, month, overrides = {}) {
     if (t.amount <= 0) continue;
     for (const { u, got } of gainsFor(s, txText(t), t.amount).items) {
       if (!got) continue;
-      u.used += got; u.count++; s.totalUsed += got;
+      u.used += got; u.count++;
+      if (!u.benefit.outside) s.totalUsed += got;
     }
   }
   const nextMin = card.tiers.find((min) => now < min) ?? null;
-  for (const u of usage) u.left = leftOf(s, u);
-  return { ...s, txs, prev, now, free, nextMin, toNext: nextMin === null ? 0 : nextMin - now, nextTier: tierOf(now) };
+  for (const u of usage) {
+    const own = leftOf(s, u);
+    u.spent = u.cap - own;
+    u.left = u.benefit.outside ? own : Math.min(own, s.totalCap - s.totalUsed);
+  }
+  return { ...s, txs, prev, now, free, gained: usage.reduce((n, u) => n + u.used, 0), annual: annualProgress(card, mine, month, overrides), nextMin, toNext: nextMin === null ? 0 : nextMin - now, nextTier: tierOf(now) };
 }
 
 /** 검색어가 상호여도 업종 혜택을 찾도록 과거 결제의 분류를 함께 쓴다. */

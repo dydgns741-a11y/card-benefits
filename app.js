@@ -54,7 +54,12 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove('on'), 3500);
 }
 
-const statuses = () => state.cards.map((c) => cardStatus(c, state.txs, today().slice(0, 7), state.overrides));
+// 연간 실적과 발급 초기 면제 기간은 카드 목록의 최신 정보를 쓴다.
+const withCatalog = (c) => {
+  const { annual, graceMonths } = CATALOG.find((x) => x.key === c.catalog) ?? {};
+  return { ...c, annual, graceMonths };
+};
+const statuses = () => state.cards.map((c) => cardStatus(withCatalog(c), state.txs, today().slice(0, 7), state.overrides));
 const bar = (v, max) => {
   const pct = max > 0 ? Math.max(0, Math.min(100, (v / max) * 100)) : 0;
   return `<div class="bar ${pct >= 100 ? 'full' : ''}"><i style="width:${pct}%"></i></div>`;
@@ -82,9 +87,20 @@ function performanceText(s) {
   return `${reached}<b>${won(s.toNext)}</b> 더 쓰면 다음 달 ${won(s.nextMin)} 구간이에요.`;
 }
 
+function annualPanel({ card, annual }) {
+  if (!card.annual?.length) return '';
+  if (!annual) return '<p class="mute">혜택 수정에서 발급월을 넣으면 연간 실적도 보여 드려요.</p>';
+  const { from, to, spent, next, done } = annual, ym = (m) => m.replace('-', '.');
+  const first = state.txs[0]?.date.slice(0, 7);
+  return `<div class="benefit"><div class="row"><span>연간 실적 <span class="mute">${ym(from)}~${ym(to)}</span></span><span class="num">${won(spent)}</span></div>
+    ${bar(spent, next?.min ?? 1)}
+    <p class="mute">${done.map((a) => `${esc(a.reward)} 달성. `).join('')}${next ? `<b>${won(next.min - spent)}</b> 더 쓰면 ${esc(next.reward)}` : ''}
+    ${!first || first > from ? '<br><span class="warn">올린 내역이 이 기간의 처음부터 있지 않아서 실제보다 적을 수 있어요.</span>' : ''}</p></div>`;
+}
+
 function cardPanel(s) {
   const { card } = s;
-  const applied = s.tier < 0 ? '<span class="warn">지난달 실적이 부족해 이번 달 혜택이 없어요</span>'
+  const applied = s.tier < 0 ? `<span class="warn">지난달 실적이 부족해서 ${s.usage.some((u) => u.active) ? '실적 조건이 있는 혜택은 이번 달에 받을 수 없어요' : '이번 달 혜택이 없어요'}</span>`
     : !card.tiers.length ? '이번 달 혜택 적용 중'
     : s.free && s.prev < card.tiers[0] ? '실적 조건 없이 혜택 적용 중'
     : `지난달 ${won(s.prev)} 사용, ${won(card.tiers[s.tier])} 구간 적용 중`;
@@ -93,10 +109,11 @@ function cardPanel(s) {
     ${card.tiers.length ? bar(s.now, s.nextMin ?? 1) : ''}
     <p class="mute">${performanceText(s)}</p>
     <p class="mute">${applied}${Number.isFinite(s.totalCap) && s.tier >= 0 ? `<br>카드 전체 한도 ${won(s.totalCap)} 중 ${won(s.totalUsed)} 받음` : ''}</p>
+    ${annualPanel(s)}
     ${s.usage.filter((u) => u.active).map((u) => `<div class="benefit">
       <div class="row"><span>${esc(u.benefit.name)}</span><span class="num">${Number.isFinite(u.cap)
         ? (u.left > 0 ? `${won(u.left)} 남음` : '한도 다 씀') : `${won(u.used)} 받음`}</span></div>
-      ${Number.isFinite(u.cap) ? bar(u.cap - u.left, u.cap) : ''}
+      ${Number.isFinite(u.cap) ? bar(u.spent, u.cap) : ''}
       ${u.benefit.maxCount ? `<span class="mute">${u.benefit.maxCount}회 중 ${u.count}회 사용</span>` : ''}
     </div>`).join('')}
     ${card.note ? `<details><summary>이 카드 참고사항</summary><p class="mute note">${esc(card.note)}</p></details>` : ''}
@@ -125,7 +142,7 @@ const views = {
         <button class="link" data-act="demo">예시 데이터로 먼저 둘러보기</button>`;
     }
     const list = statuses();
-    const got = list.reduce((n, s) => n + s.totalUsed, 0);
+    const got = list.reduce((n, s) => n + s.gained, 0);
     const soon = upcoming(state.cards, state.events, today()).filter((x) => x.days >= 0 && x.days <= 14);
     const last = state.txs.findLast((t) => !t.manual)?.date;
     const manual = state.txs.filter((t) => t.manual).length;
@@ -226,6 +243,7 @@ const benefitFields = (b = {}) => `<fieldset data-benefit data-id="${esc(b.id ||
   <label class="check"><input type="checkbox" name="noCount" ${b.noCount ? 'checked' : ''}>할인받은 결제는 실적에서 빠져요</label>
   <label class="check"><input type="checkbox" name="noPerf" ${b.noPerf ? 'checked' : ''}>실적이 부족해도 받을 수 있어요</label>
   <label class="check"><input type="checkbox" name="stack" ${b.stack ? 'checked' : ''}>다른 혜택에 더해서 받아요</label>
+  <label class="check"><input type="checkbox" name="outside" ${b.outside ? 'checked' : ''}>카드 전체 월 한도와 별개예요</label>
   <button type="button" class="danger" data-act="drop-benefit">이 혜택 빼기</button></fieldset>`;
 
 function editCard(card) {
@@ -237,7 +255,8 @@ function editCard(card) {
     <label>전월실적 구간<small>예: 30만, 60만. 조건이 없으면 비워 두세요.</small><input name="tiers" value="${esc(list(card.tiers))}"></label>
     <label>카드 전체 월 한도<small>여러 혜택을 합친 한도가 있을 때만, 구간 순서대로 적어요.</small><input name="totalCaps" value="${esc(list(card.totalCaps))}"></label>
     <label>실적에서 빠지는 항목<small>쉼표로 구분해요. 카드 설명서에 맞게 고쳐 주세요.</small><textarea name="exclude" rows="3">${esc(card.exclude.join(', '))}</textarea></label>
-    <label>신규 발급 실적 면제<small>이 달까지는 실적이 없어도 혜택을 줘요.</small><input type="month" name="graceUntil" value="${esc(card.graceUntil)}" placeholder="2027-01"></label>
+    <label>발급월<small>연간 실적과 발급 초기 실적 면제를 계산할 때 써요.</small><input type="month" name="issued" value="${esc(card.issued)}" placeholder="2026-11"></label>
+    <label>실적 면제 종료월<small>카드사가 따로 알려 준 달이 있을 때만 넣어요. 이 달까지는 실적이 없어도 혜택을 줘요.</small><input type="month" name="graceUntil" value="${esc(card.graceUntil)}" placeholder="2027-01"></label>
     <div class="two"><label>연회비<input name="fee" value="${esc(card.fee || '')}"></label>
     <label>연회비 청구월<input type="number" name="feeMonth" min="1" max="12" value="${esc(card.feeMonth || '')}"></label></div>
     <div id="benefits">${card.benefits.map(benefitFields).join('')}</div>
@@ -263,7 +282,8 @@ function openCatalog() {
   openSheet(`<form data-form="catalog"><h2>내 카드 고르기</h2>
     <p class="mute">2026년 12월 26일에 확인한 조건이에요. 추가한 뒤에 고칠 수 있어요.</p>
     ${CATALOG.map((c) => `<label class="check"><input type="checkbox" name="key" value="${c.key}" ${have.has(c.key) ? 'disabled' : ''}>
-      <span>${esc(c.name)}<small>${have.has(c.key) ? '이미 추가했어요' : `연회비 ${won(c.fee)}`}</small></span></label>`).join('')}
+      <span>${esc(c.name)}<small>${have.has(c.key) ? '이미 추가했어요' : c.fee ? `연회비 ${won(c.fee)}` : '연회비 없음'}</small></span></label>
+      ${have.has(c.key) ? '' : `<label data-issued hidden>발급월 <small>모르면 비워 두세요.</small><input type="month" name="issued-${c.key}" placeholder="2026-11"></label>`}`).join('')}
     <div class="actions"><button class="main">추가</button><button type="button" data-act="close">취소</button></div></form>`);
 }
 
@@ -315,6 +335,8 @@ const moneyList = (s, label) => {
   return a;
 };
 
+const monthOf = (v) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : '');
+
 function readCard(form) {
   const f = new FormData(form);
   const tiers = moneyList(f.get('tiers'), '전월실적 구간');
@@ -323,7 +345,7 @@ function readCard(form) {
     ...state.cards.find((c) => c.id === form.dataset.id), // 화면에 없는 정보(문자 표시, 목록 번호)는 그대로 둔다
     id: form.dataset.id || newId(), name: f.get('name').trim(), note: f.get('note').trim(),
     methods: f.getAll('method'), tiers, totalCaps: moneyList(f.get('totalCaps'), '카드 전체 월 한도'),
-    exclude: words(f.get('exclude')), graceUntil: /^\d{4}-\d{2}$/.test(f.get('graceUntil')) ? f.get('graceUntil') : '',
+    exclude: words(f.get('exclude')), graceUntil: monthOf(f.get('graceUntil')), issued: monthOf(f.get('issued')),
     fee: money(f.get('fee'), '연회비'), feeMonth: +f.get('feeMonth') || null,
     benefits: [...form.querySelectorAll('[data-benefit]')].map((box) => {
       const g = (n) => $(`[name=${n}]`, box);
@@ -336,7 +358,7 @@ function readCard(form) {
       return {
         id: box.dataset.id || newId(), name, type, value, keywords,
         minPay: money(g('minPay').value, name), perTx: money(g('perTx').value, name), caps: moneyList(g('caps').value, name),
-        maxCount: parseInt(g('maxCount').value, 10) || null, noCount: g('noCount').checked, noPerf: g('noPerf').checked,
+        maxCount: parseInt(g('maxCount').value, 10) || null, noCount: g('noCount').checked, noPerf: g('noPerf').checked, outside: g('outside').checked,
         stack: g('stack').checked, group: box.dataset.group || '',
       };
     }),
@@ -383,11 +405,11 @@ const forms = {
     }
   },
   catalog(form) {
-    const keys = new FormData(form).getAll('key');
+    const f = new FormData(form), keys = f.getAll('key');
     if (!keys.length) return toast('추가할 카드를 골라 주세요.');
     const picked = CATALOG.filter((c) => keys.includes(c.key));
     const added = picked.map(({ key, events, ...c }) => ({
-      ...structuredClone(c), id: newId(), catalog: key, methods: [], graceUntil: '', feeMonth: null,
+      ...structuredClone(c), id: newId(), catalog: key, methods: [], graceUntil: '', issued: monthOf(f.get(`issued-${key}`)), feeMonth: null,
       benefits: c.benefits.map((b) => ({ ...structuredClone(b), id: newId() })),
     }));
     const events = picked.flatMap((c) => c.events || []).filter((e) => !state.events.some((x) => x.title === e.title));
@@ -484,7 +506,9 @@ document.addEventListener('input', (e) => {
   renderResult();
 });
 document.addEventListener('change', async (e) => {
-  if (e.target.dataset.tx) {
+  if (e.target.form?.dataset.form === 'catalog' && e.target.name === 'key') {
+    e.target.closest('label').nextElementSibling.hidden = !e.target.checked;
+  } else if (e.target.dataset.tx) {
     save({ overrides: { ...state.overrides, [e.target.dataset.tx]: e.target.checked } });
   } else if (e.target.id === 'restore' && e.target.files[0]) {
     try {
