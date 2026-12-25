@@ -26,6 +26,8 @@ h3 { font-size: 17px; margin: 0; }
 p { margin: 0 0 12px; }
 .mute { color: var(--mute); font-size: 14px; }
 .warn { color: var(--warn); }
+summary { min-height: 44px; padding: 10px 0; color: var(--accent); font-size: 14px; font-weight: 600; cursor: pointer; }
+.note { white-space: pre-line; }
 .num { font-variant-numeric: tabular-nums; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 12px 0; }
 .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }

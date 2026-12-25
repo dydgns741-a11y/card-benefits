@@ -2,7 +2,12 @@
 
 const norm = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, '');
 export const words = (s) => String(s ?? '').split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
-const hits = (list, text) => list.some((w) => text.includes(norm(w)));
+/** CU, FLO처럼 짧은 영문은 다른 단어 속에서 걸리지 않게 앞뒤가 영문이 아닐 때만 맞는 것으로 본다. */
+const hits = (list, text) => list.some((w) => {
+  const k = norm(w);
+  return /^[a-z]{1,3}$/.test(k) ? new RegExp(`(?<![a-z])${k}(?![a-z])`).test(text) : text.includes(k);
+});
+export const matchesAlias = (card, method) => hits(card.aliases || [], norm(method));
 const txText = (t) => norm(`${t.name}|${t.cat}|${t.sub}`);
 
 export const txKey = (t) => [t.date, t.time, t.name, t.amount, t.method].join('|');
@@ -41,21 +46,44 @@ export function netCancellations(txs) {
   return out;
 }
 
-const matchBenefit = (card, text, amount) =>
-  card.benefits.find((b) => amount >= (b.minPay || 0) && hits(b.keywords, text));
+/** "*"는 실적·적립 제외 항목이 아닌 모든 가맹점을 뜻한다. */
+const covers = (card, b, text) => (b.keywords.includes('*') ? !hits(card.exclude, text) : hits(b.keywords, text));
+const matching = (card, text, amount) => card.benefits.filter((b) => amount >= (b.minPay || 0) && covers(card, b, text));
 
-function rawBenefit(b, amount) {
-  const v = b.type === 'flat' ? Math.min(b.value, amount) : Math.floor((amount * b.value) / 100);
+/** 값이나 한도를 실적 구간별 목록에서 고른다. */
+const byTier = (v, tier) => (Array.isArray(v) ? v[Math.min(Math.max(tier, 0), v.length - 1)] : v);
+
+function rawBenefit(b, amount, tier) {
+  const value = byTier(b.value, tier);
+  const v = b.type === 'flat' ? Math.min(value, amount) : Math.floor((amount * value) / 100 + 1e-6);
   return b.perTx ? Math.min(v, b.perTx) : v;
 }
+const capAt = (caps, tier) => (caps?.length ? byTier(caps, tier) : Infinity);
 
-const capAt = (caps, tier) => (caps?.length ? caps[Math.min(Math.max(tier, 0), caps.length - 1)] : Infinity);
+/** 한도를 함께 쓰는 혜택(group)은 쓴 금액을 합쳐서 남은 한도를 구한다. */
+const leftOf = (s, u) => u.cap - s.usage.reduce((n, x) => n + (x === u || (u.benefit.group && x.benefit.group === u.benefit.group) ? x.used : 0), 0);
+
+/** 결제 한 건이 받는 혜택: 조건을 채운 첫 번째 기본 혜택 하나와, 더해서 받는(stack) 혜택 전부. */
+function gainsFor(s, text, amount) {
+  const found = matching(s.card, text, amount).map((b) => s.usage[s.card.benefits.indexOf(b)]);
+  const active = found.filter((u) => u.active);
+  const primary = active.find((u) => !u.benefit.stack);
+  let room = s.totalCap - s.totalUsed;
+  const items = active.filter((u) => u === primary || u.benefit.stack).map((u) => {
+    const spent = u.benefit.maxCount && u.count >= u.benefit.maxCount;
+    const left = Math.min(leftOf(s, u), room);
+    const got = spent ? 0 : Math.max(0, Math.min(rawBenefit(u.benefit, amount, s.tier), left));
+    room -= got;
+    return { u, got, why: spent ? '이번 달 횟수를 다 썼어요' : left <= 0 ? '이번 달 한도를 다 썼어요' : '' };
+  });
+  return { items, locked: found.find((u) => !u.active) };
+}
 
 export function countsForPerformance(card, t, overrides = {}) {
   const forced = overrides[txKey(t)];
   if (forced !== undefined) return forced;
   if (hits(card.exclude, txText(t))) return false;
-  return !matchBenefit(card, txText(t), t.amount)?.noCount;
+  return !matching(card, txText(t), t.amount).some((b) => b.noCount);
 }
 
 export function cardStatus(card, allTxs, month, overrides = {}) {
@@ -73,19 +101,17 @@ export function cardStatus(card, allTxs, month, overrides = {}) {
   const usable = (b) => tier >= 0 || b.noPerf;
 
   const usage = card.benefits.map((b) => ({ benefit: b, active: usable(b), cap: usable(b) ? capAt(b.caps, tier) : 0, used: 0, count: 0 }));
-  const totalCap = capAt(card.totalCaps, tier);
-  let totalUsed = 0;
+  const s = { card, tier, usage, totalCap: capAt(card.totalCaps, tier), totalUsed: 0 };
   for (const t of txs) {
     if (t.amount <= 0) continue;
-    const b = matchBenefit(card, txText(t), t.amount);
-    const u = b && usage[card.benefits.indexOf(b)];
-    if (!u?.active || (b.maxCount && u.count >= b.maxCount)) continue;
-    const got = Math.min(rawBenefit(b, t.amount), u.cap - u.used, totalCap - totalUsed);
-    if (got <= 0) continue;
-    u.used += got; u.count++; totalUsed += got;
+    for (const { u, got } of gainsFor(s, txText(t), t.amount).items) {
+      if (!got) continue;
+      u.used += got; u.count++; s.totalUsed += got;
+    }
   }
   const nextMin = card.tiers.find((min) => now < min) ?? null;
-  return { card, txs, prev, now, tier, free, usage, totalCap, totalUsed, nextMin, toNext: nextMin === null ? 0 : nextMin - now, nextTier: tierOf(now) };
+  for (const u of usage) u.left = leftOf(s, u);
+  return { ...s, txs, prev, now, free, nextMin, toNext: nextMin === null ? 0 : nextMin - now, nextTier: tierOf(now) };
 }
 
 /** 검색어가 상호여도 업종 혜택을 찾도록 과거 결제의 분류를 함께 쓴다. */
@@ -98,19 +124,15 @@ export function describePlace(query, txs) {
 export function recommend(statuses, query, amount, txs) {
   const text = txText(describePlace(query, txs));
   return statuses.map((s) => {
-    const matched = s.card.benefits.find((b) => hits(b.keywords, text));
-    const b = matchBenefit(s.card, text, amount);
-    let gain = 0, why = '해당하는 혜택이 없어요';
-    if (matched && !b) why = `${matched.name}: 최소 결제금액 미만이에요`;
-    if (b) {
-      const u = s.usage[s.card.benefits.indexOf(b)];
-      const left = Math.min(u.cap - u.used, s.totalCap - s.totalUsed);
-      if (!u.active) why = `${b.name}: 지난달 실적이 부족해요`;
-      else if (b.maxCount && u.count >= b.maxCount) why = `${b.name}: 이번 달 횟수를 다 썼어요`;
-      else if (left <= 0) why = `${b.name}: 이번 달 한도를 다 썼어요`;
-      else { gain = Math.min(rawBenefit(b, amount), left); why = b.name; }
-    }
-    const counts = !hits(s.card.exclude, text) && !b?.noCount;
+    const { items, locked } = gainsFor(s, text, amount);
+    const gain = items.reduce((n, x) => n + x.got, 0);
+    const low = s.card.benefits.find((b) => covers(s.card, b, text) && amount < (b.minPay || 0));
+    const why = [
+      ...items.map((x) => (x.why ? `${x.u.benefit.name}: ${x.why}` : x.u.benefit.name)),
+      ...(locked ? [`${locked.benefit.name}: 지난달 실적이 부족해요`] : []),
+      ...(!items.length && !locked && low ? [`${low.name}: 최소 결제금액 미만이에요`] : []),
+    ].join(' + ') || '해당하는 혜택이 없어요';
+    const counts = !hits(s.card.exclude, text) && !matching(s.card, text, amount).some((b) => b.noCount);
     return { status: s, gain, why, fills: counts && s.toNext > 0, reaches: counts && s.toNext > 0 && amount >= s.toNext };
   }).sort((a, b) => b.gain - a.gain || b.reaches - a.reaches || b.fills - a.fills || a.status.toNext - b.status.toNext);
 }
