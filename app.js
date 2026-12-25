@@ -1,6 +1,6 @@
 import { importFile, PasswordError } from './importer.js';
 import {
-  cardStatus, countsForPerformance, mergeImport, parseWon, parseWonList, recommend, toIcs, txKey, upcoming, words,
+  cardStatus, countsForPerformance, describePlace, mergeImport, parseWon, parseWonList, recommend, toIcs, txKey, upcoming, words,
 } from './core.js';
 import { demoState } from './demo.js';
 
@@ -123,9 +123,10 @@ const views = {
     const list = statuses();
     const got = list.reduce((n, s) => n + s.totalUsed, 0);
     const soon = upcoming(state.cards, state.events, today()).filter((x) => x.days >= 0 && x.days <= 14);
-    const last = state.txs.at(-1)?.date;
+    const last = state.txs.findLast((t) => !t.manual)?.date;
+    const manual = state.txs.filter((t) => t.manual).length;
     return `<h1>${+today().slice(5, 7)}월 예상 혜택 <span class="num">${won(got)}</span></h1>
-      <p class="mute">${last ? `${md(last)} 결제까지 반영했어요.` : '아직 결제내역이 없어요.'} 실제 청구 금액과 다를 수 있어요.</p>
+      <p class="mute">${last ? `${md(last)} 결제까지 반영했어요.` : '아직 올린 파일이 없어요.'}${manual ? ` 직접 기록한 ${manual}건도 포함했어요.` : ''} 실제 청구 금액과 다를 수 있어요.</p>
       ${demoBanner()}
       ${soon.length ? `<div class="panel">${soon.map((x) => `<div class="row"><span>${esc(x.title)}</span><b>${dday(x.days)}</b></div>`).join('')}</div>` : ''}
       ${list.map(cardPanel).join('')}
@@ -190,7 +191,9 @@ function renderResult() {
   const list = recommend(statuses(), query, typed || 10000, state.txs);
   box.innerHTML = `<ul class="list panel">${list.map((r, i) => `<li>
     <div class="row"><b class="${i ? '' : 'big'}">${esc(r.status.card.name)}</b><b class="num ${i ? '' : 'big'}">${r.gain ? `${won(r.gain)} 혜택` : '혜택 없음'}</b></div>
-    <span class="mute">${esc(r.why)}${r.reaches ? '. 이 결제로 다음 실적 구간을 채워요' : r.fills ? `. 다음 구간까지 ${won(r.status.toNext)}` : ''}</span></li>`).join('')}</ul>`;
+    <span class="mute">${esc(r.why)}${r.reaches ? '. 이 결제로 다음 실적 구간을 채워요' : r.fills ? `. 다음 구간까지 ${won(r.status.toNext)}` : ''}</span>
+    ${typed ? `<div><button class="link" data-act="paid" data-id="${esc(r.status.card.id)}">이 카드로 결제했어요</button></div>` : ''}</li>`).join('')}</ul>
+    ${typed ? '' : '<p class="mute">결제 금액을 넣으면 결제를 바로 기록할 수 있어요.</p>'}`;
 }
 
 /* ---------- 입력창 ---------- */
@@ -251,7 +254,8 @@ function showTxs(id) {
   openSheet(`<h2>${esc(s.card.name)} 이번 달 내역</h2>
     <p class="mute">체크한 결제만 실적에 들어가요. 카드사 앱과 다르면 직접 바꾸세요.</p>
     ${s.txs.length ? s.txs.toReversed().map((t) => `<label class="check"><input type="checkbox" data-tx="${esc(txKey(t))}" ${countsForPerformance(s.card, t, state.overrides) ? 'checked' : ''}>
-      <span>${esc(t.name)}<small>${md(t.date)} · ${won(t.amount)} · ${esc(t.cat)}</small></span></label>`).join('') : '<p>이번 달 결제가 없어요.</p>'}
+      <span>${esc(t.name)}<small>${md(t.date)} · ${won(t.amount)} · ${t.manual ? '직접 기록' : esc(t.cat)}</small></span></label>
+      ${t.manual ? `<button class="link danger" data-act="drop-tx" data-tx-id="${esc(t.id)}" data-id="${esc(id)}">이 기록 지우기</button>` : ''}`).join('') : '<p>이번 달 결제가 없어요.</p>'}
     <div class="actions"><button data-act="close">닫기</button></div>`);
 }
 
@@ -352,6 +356,14 @@ const acts = {
   'clear-demo': () => save({ ...EMPTY, demo: false }),
   quick: (b) => { query = b.dataset.q; $('#q').value = query; renderResult(); },
   txs: (b) => showTxs(b.dataset.id),
+  paid: (b) => {
+    const card = state.cards.find((c) => c.id === b.dataset.id), now = new Date();
+    const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const tx = { ...describePlace(query, state.txs), id: newId(), manual: true, cardId: card.id, method: '', date: today(), time, amount: parseWon(amountText) };
+    query = ''; amountText = '';
+    if (save({ txs: [...state.txs, tx] })) toast(`${card.name}에 ${won(tx.amount)}을 기록했어요.`);
+  },
+  'drop-tx': (b) => { if (save({ txs: state.txs.filter((t) => t.id !== b.dataset.txId) })) showTxs(b.dataset.id); },
   'edit-card': (b) => editCard(state.cards.find((c) => c.id === b.dataset.id)),
   'new-card': (b) => editCard({ name: b.dataset.method || '', methods: b.dataset.method ? [b.dataset.method] : [], tiers: [], totalCaps: [], exclude: words(DEFAULT_EXCLUDE), benefits: [] }),
   'add-benefit': () => $('#benefits').insertAdjacentHTML('beforeend', benefitFields()),

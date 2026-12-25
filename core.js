@@ -27,7 +27,7 @@ export function netCancellations(txs) {
   const out = [];
   for (const t of txs) {
     if (t.amount < 0) {
-      const i = out.findLastIndex((o) => o.amount === -t.amount && o.name === t.name && o.method === t.method);
+      const i = out.findLastIndex((o) => o.amount === -t.amount && o.name === t.name && o.method === t.method && o.cardId === t.cardId);
       if (i >= 0) { out.splice(i, 1); continue; }
     }
     out.push(t);
@@ -54,7 +54,7 @@ export function countsForPerformance(card, t, overrides = {}) {
 
 export function cardStatus(card, allTxs, month, overrides = {}) {
   const mine = netCancellations(allTxs
-    .filter((t) => card.methods.includes(t.method))
+    .filter((t) => t.cardId === card.id || card.methods.includes(t.method))
     .sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1)));
   const inMonth = (m) => mine.filter((t) => t.date.startsWith(m));
   const spent = (m) => inMonth(m).reduce((s, t) => s + (countsForPerformance(card, t, overrides) ? t.amount : 0), 0);
@@ -86,11 +86,11 @@ export function cardStatus(card, allTxs, month, overrides = {}) {
 export function describePlace(query, txs) {
   const q = norm(query);
   const seen = txs.findLast((t) => q && norm(t.name).includes(q));
-  return norm(`${query}|${seen?.cat ?? ''}|${seen?.sub ?? ''}`);
+  return { name: query.trim(), cat: seen?.cat ?? '', sub: seen?.sub ?? '' };
 }
 
 export function recommend(statuses, query, amount, txs) {
-  const text = describePlace(query, txs);
+  const text = txText(describePlace(query, txs));
   return statuses.map((s) => {
     const matched = s.card.benefits.find((b) => hits(b.keywords, text));
     const b = matchBenefit(s.card, text, amount);
@@ -109,11 +109,13 @@ export function recommend(statuses, query, amount, txs) {
   }).sort((a, b) => b.gain - a.gain || b.reaches - a.reaches || b.fills - a.fills || a.status.toNext - b.status.toNext);
 }
 
+/** 파일이 다루는 기간은 파일 내용으로 바꾼다. 파일의 마지막 결제보다 나중에 직접 기록한 결제는 남긴다. */
 export function mergeImport(old, fresh) {
   if (!fresh.length) return old;
   const dates = fresh.map((t) => t.date).sort();
   const from = dates[0], to = dates.at(-1);
-  return [...old.filter((t) => t.date < from || t.date > to), ...fresh]
+  const lastAt = fresh.map((t) => t.date + t.time).sort().at(-1);
+  return [...old.filter((t) => t.date < from || t.date > to || (t.manual && t.date + t.time > lastAt)), ...fresh]
     .sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1));
 }
 
