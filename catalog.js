@@ -8,6 +8,15 @@ const CAP_4000P = Math.round(4000 * POINT);
 const COMMON = ['상품권', '기프트카드', '선불카드', '관리비', '임대료', '국세', '지방세', '등록금', '건강보험', '국민연금', '고용보험', '산재보험',
   '전기요금', '도시가스', '수도요금', '우편요금', '과태료', '범칙금', '연회비', '수수료', '현금서비스', '카드론'];
 
+/** 처음에 잘못 넣은 제외 항목. 사용자가 손대지 않은 카드에서만 지운다. */
+const SAMSUNG_TOLLS = ['하이패스', '통행료', '도로공사'];
+export function fixOldCard(card) {
+  if (card.catalog !== 'samsung-id-ev') return card;
+  const now = CATALOG.find((c) => c.key === card.catalog);
+  const untouched = [...COMMON, ...SAMSUNG_TOLLS, '대중교통', '지하철', '버스', '택시', '납입금'].join() === card.exclude.join();
+  return untouched ? { ...card, exclude: [...now.exclude], note: now.note } : card;
+}
+
 export const CATALOG = [
   {
     key: 'woori-all-infinite', name: 'ALL 우리카드 Infinite', aliases: ['ALL우리카드'],
@@ -28,7 +37,7 @@ export const CATALOG = [
   {
     key: 'samsung-id-ev', name: '삼성 iD EV 카드', aliases: ['iDEV', '후불하이패스'],
     tiers: [300000, 600000], totalCaps: [], fee: 15000, graceMonths: 1,
-    exclude: [...COMMON, '하이패스', '통행료', '도로공사', '대중교통', '지하철', '버스', '택시', '납입금'],
+    exclude: [...COMMON, '대중교통', '지하철', '버스', '택시', '납입금'],
     benefits: [
       { name: '전기차 충전', type: 'rate', value: [50, 70], caps: [20000, 30000],
         keywords: ['전기차', '환경부', '환경협회', '파워큐브', '테슬라', '차지비', '지커넥트', '지에스커넥트', '일렉링크', '채비', '이피트', 'E-pit', '소프트베리', '에버온', '에스트래픽', 'SK에너지', 'GS칼텍스'] },
@@ -37,7 +46,7 @@ export const CATALOG = [
       { name: '스트리밍 20%', type: 'rate', value: 20, caps: [5000], keywords: ['넷플릭스', '웨이브', '티빙', '왓챠', '멜론', 'FLO'] },
       { name: '해외 1%', type: 'rate', value: 1, noPerf: true, keywords: ['해외'] },
     ],
-    note: `하이패스 할인은 삼성후불하이패스카드로 낸 통행료에 적용돼서 두 카드를 하나로 묶었어요. 통행료는 실적에서 빠진다는 안내를 따랐어요(다르게 적은 곳도 있어요).
+    note: `하이패스 할인은 삼성후불하이패스카드로 낸 통행료에 적용돼서 두 카드를 하나로 묶었어요. 통행료는 실적에 넣어요. 2026년 12월 삼성카드 앱의 실적인정금액과 비교해 고친 기준이에요.
 아파트 관리비에 포함된 충전요금은 할인되지 않아요. 배달과 스트리밍은 공식 앱이나 사이트에서 이 카드로 직접 결제해야 해요.
 현대해상 다이렉트 자동차보험은 30만원 이상 결제하면 연 1회 3만원을 할인해 줘요.
 출처: 토스 카드라운지, 아정당, 혜택창고. 삼성카드 공식 안내로는 확인하지 못했어요.`,

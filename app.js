@@ -4,7 +4,7 @@ import {
 } from './core.js';
 import { demoState } from './demo.js';
 import { parseSms } from './sms.js';
-import { CATALOG } from './catalog.js';
+import { CATALOG, fixOldCard } from './catalog.js';
 
 const KEY = 'card-benefits';
 const EMPTY = { v: 1, cards: [], txs: [], events: [], overrides: {}, importedAt: null };
@@ -27,7 +27,8 @@ let query = '', amountText = '';
 
 function load() {
   try {
-    return { ...EMPTY, ...JSON.parse(localStorage.getItem(KEY)) };
+    const saved = { ...EMPTY, ...JSON.parse(localStorage.getItem(KEY)) };
+    return { ...saved, cards: saved.cards.map(fixOldCard) };
   } catch {
     return { ...EMPTY };
   }
@@ -332,9 +333,12 @@ function renderSms(text) {
 
 function showTxs(id) {
   const s = statuses().find((x) => x.card.id === id);
+  const counts = (t) => countsForPerformance(s.card, t, state.overrides);
+  const out = s.txs.filter((t) => !counts(t));
   openSheet(`<h2>${esc(s.card.name)} 이번 달 내역</h2>
+    ${out.length ? `<p><b>실적에서 뺀 결제 ${out.length}건, ${won(out.reduce((n, t) => n + t.amount, 0))}</b>을 맨 위에 모았어요.</p>` : ''}
     <p class="mute">체크한 결제만 실적에 들어가요. 카드사 앱과 다르면 직접 바꾸세요. 초록색은 계산된 혜택이에요.</p>
-    ${s.txs.length ? s.txs.toReversed().map((t) => `<label class="check"><input type="checkbox" data-tx="${esc(txKey(t))}" ${countsForPerformance(s.card, t, state.overrides) ? 'checked' : ''}>
+    ${s.txs.length ? [...out.toReversed(), ...s.txs.filter(counts).toReversed()].map((t) => `<label class="check"><input type="checkbox" data-tx="${esc(txKey(t))}" ${counts(t) ? 'checked' : ''}>
       <span>${esc(t.name)}<small>${md(t.date)} · ${won(t.amount)} · ${t.manual ? '직접 기록' : esc(t.cat)}</small>
       ${(s.gainsByTx.get(t) || []).map((g) => `<small class="gain">${esc(g.name)} ${won(g.got)}</small>`).join('')}</span></label>
       ${t.manual ? `<button class="link danger" data-act="drop-tx" data-tx-id="${esc(t.id)}" data-id="${esc(id)}">이 기록 지우기</button>` : ''}`).join('') : '<p>이번 달 결제가 없어요.</p>'}
@@ -551,7 +555,7 @@ document.addEventListener('change', async (e) => {
     try {
       const data = JSON.parse(await e.target.files[0].text());
       if (data.v !== 1 || ![data.cards, data.txs, data.events].every(Array.isArray)) throw new Error();
-      if (confirm('지금 데이터를 백업 내용으로 바꿀까요?') && save({ ...EMPTY, demo: false, ...data })) toast('백업을 불러왔어요.');
+      if (confirm('지금 데이터를 백업 내용으로 바꿀까요?') && save({ ...EMPTY, demo: false, ...data, cards: data.cards.map(fixOldCard) })) toast('백업을 불러왔어요.');
     } catch {
       toast('이 앱의 백업 파일이 아니에요.');
     }
