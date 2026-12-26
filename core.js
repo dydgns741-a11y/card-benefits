@@ -10,7 +10,7 @@ const hits = (list, text) => list.some((w) => {
 export const matchesAlias = (card, method) => hits(card.aliases || [], norm(method));
 /** 카드사가 해외 가맹점을 "SHENZHEN CN"처럼 나라 코드로 끝나게 적는 것을 이용한다. */
 const abroad = (name) => !/[가-힣]/.test(name) && /\s(?!KR$)[A-Z]{2}$/.test(String(name).trim());
-const txText = (t) => norm(`${t.name}|${t.cat}|${t.sub}${abroad(t.name) ? '|해외' : ''}`);
+const txText = (t) => norm(`${t.name}|${t.cat}|${t.sub}${abroad(t.name) ? '|해외' : ''}`).replace('지에스(gs)25', 'gs25');
 
 export const txKey = (t) => [t.date, t.time, t.name, t.amount, t.method].join('|');
 
@@ -108,7 +108,11 @@ export function cardStatus(card, allTxs, month, overrides = {}) {
     .filter((t) => belongsTo(card, t))
     .sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1)));
   const inMonth = (m) => mine.filter((t) => t.date.startsWith(m));
-  const spent = (m) => inMonth(m).reduce((s, t) => s + (countsForPerformance(card, t, overrides) ? t.amount : 0), 0);
+  // 카드사 앱에서 본 실적을 넣은 달은 그 금액에, 넣은 뒤의 결제만 더한다.
+  const spent = (m) => {
+    const r = card.reported?.[m];
+    return inMonth(m).reduce((s, t) => s + (countsForPerformance(card, t, overrides) && !(r && t.date + t.time <= r.at) ? t.amount : 0), r?.amount ?? 0);
+  };
 
   const txs = inMonth(month);
   const prev = spent(shiftMonth(month, -1)), now = spent(month);
@@ -161,25 +165,30 @@ export function recommend(statuses, query, amount, txs) {
   }).sort((a, b) => b.gain - a.gain || b.reaches - a.reaches || b.fills - a.fills || a.status.toNext - b.status.toNext);
 }
 
-/** 파일이 다루는 기간은 파일 내용으로 바꾼다. 파일의 마지막 결제보다 나중에 직접 기록한 결제는 남긴다. */
-export function mergeImport(old, fresh) {
+/** 파일이 다루는 기간은 파일 내용으로 바꾼다. 직접 기록한 결제는 그 카드의 파일 속 마지막 결제보다 나중이거나, 파일에 그 카드가 없으면 남긴다. */
+export function mergeImport(old, fresh, cards = []) {
   if (!fresh.length) return old;
   const dates = fresh.map((t) => t.date).sort();
   const from = dates[0], to = dates.at(-1);
-  const lastAt = fresh.map((t) => t.date + t.time).sort().at(-1);
-  return [...old.filter((t) => t.date < from || t.date > to || (t.manual && t.date + t.time > lastAt)), ...fresh]
+  const lastAt = (id) => {
+    const methods = cards.find((c) => c.id === id)?.methods ?? [];
+    return fresh.filter((t) => methods.includes(t.method)).map((t) => t.date + t.time).sort().at(-1) ?? '';
+  };
+  return [...old.filter((t) => t.date < from || t.date > to || (t.manual && t.date + t.time > lastAt(t.cardId))), ...fresh]
     .sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1));
 }
 
 export function upcoming(cards, events, today) {
   const year = +today.slice(0, 4), out = [];
   for (const c of cards) {
-    if (!c.feeMonth) continue;
+    const guess = !c.feeMonth && c.fee > 0 && !!c.issued; // 청구월을 모르면 발급월로 짐작한다
+    const month = guess ? +c.issued.slice(5, 7) : c.feeMonth;
+    if (!month) continue;
     const at = (y) => {
-      const last = new Date(Date.UTC(y, c.feeMonth, 0)).getUTCDate();
-      return `${y}-${String(c.feeMonth).padStart(2, '0')}-${String(Math.min(c.feeDay || 1, last)).padStart(2, '0')}`;
+      const last = new Date(Date.UTC(y, month, 0)).getUTCDate();
+      return `${y}-${String(month).padStart(2, '0')}-${String(Math.min(c.feeDay || 1, last)).padStart(2, '0')}`;
     };
-    out.push({ id: `fee-${c.id}`, kind: '연회비', title: `${c.name} 연회비`, amount: c.fee, date: at(year) >= today ? at(year) : at(year + 1) });
+    out.push({ id: `fee-${c.id}`, kind: '연회비', title: `${c.name} 연회비${guess ? ' (예상)' : ''}`, guess, amount: c.fee, date: at(year) >= today ? at(year) : at(year + 1) });
   }
   for (const e of events) out.push({ ...e, kind: e.kind || '이벤트', event: true });
   return out

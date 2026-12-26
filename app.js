@@ -1,13 +1,13 @@
 import { importFile, PasswordError } from './importer.js';
 import {
-  alreadyLogged, cardStatus, countsForPerformance, describePlace, matchesAlias, mergeImport, parseWon, parseWonList, recommend, toIcs, txKey, upcoming, words,
+  alreadyLogged, belongsTo, cardStatus, countsForPerformance, describePlace, matchesAlias, mergeImport, parseWon, parseWonList, recommend, shiftMonth, toIcs, txKey, upcoming, words,
 } from './core.js';
 import { demoState } from './demo.js';
 import { parseSms } from './sms.js';
 import { CATALOG, fixOldCard } from './catalog.js';
 
 const KEY = 'card-benefits';
-const EMPTY = { v: 1, cards: [], txs: [], events: [], overrides: {}, importedAt: null };
+const EMPTY = { v: 1, cards: [], txs: [], events: [], overrides: {}, hidden: [], importedAt: null };
 const DEFAULT_EXCLUDE = '상품권, 선불카드, 관리비, 국세, 지방세, 등록금, 연회비, 수수료, 현금서비스, 카드론';
 
 const $ = (s, root = document) => root.querySelector(s);
@@ -24,6 +24,7 @@ const newId = () => crypto.randomUUID();
 let state = load();
 let tab = 'home';
 let query = '', amountText = '';
+let pastMonth = ''; // 현황에서 지난달을 볼 때만 값이 있다
 
 function load() {
   try {
@@ -60,7 +61,9 @@ const withCatalog = (c) => {
   const { annual, graceMonths } = CATALOG.find((x) => x.key === c.catalog) ?? {};
   return { ...c, annual, graceMonths };
 };
-const statuses = () => state.cards.map((c) => cardStatus(withCatalog(c), state.txs, today().slice(0, 7), state.overrides));
+const thisMonth = () => today().slice(0, 7);
+const statuses = (month = thisMonth()) => state.cards.map((c) => cardStatus(withCatalog(c), state.txs, month, state.overrides));
+const monthName = (m) => `${m.slice(0, 4) === today().slice(0, 4) ? '' : `${m.slice(0, 4)}년 `}${+m.slice(5)}월`;
 const bar = (v, max, goal) => {
   const pct = max > 0 ? Math.max(0, Math.min(100, (v / max) * 100)) : 0;
   return `<div class="bar ${pct >= 100 && !goal ? 'full' : ''}"><i style="width:${pct}%"></i></div>`;
@@ -126,13 +129,14 @@ const demoBanner = () => state.demo ? `
 function performanceText(s) {
   if (!s.card.tiers.length) return '실적 조건이 없는 카드예요.';
   if (s.nextMin === null) return '가장 높은 실적 구간까지 채웠어요.';
+  if (pastMonth) return `${s.nextTier >= 0 ? `${won(s.card.tiers[s.nextTier])} 구간을 채웠어요.` : `첫 구간 ${won(s.nextMin)}까지 ${won(s.toNext)} 모자랐어요.`}`;
   const reached = s.nextTier >= 0 ? `${won(s.card.tiers[s.nextTier])} 구간은 채웠어요. ` : '';
   return `${reached}<b>${won(s.toNext)}</b> 더 쓰면 다음 달 ${won(s.nextMin)} 구간이에요.`;
 }
 
 function annualPanel({ card, annual }) {
   if (!card.annual?.length) return '';
-  if (!annual) return '<p class="mute">혜택 수정에서 발급월을 넣으면 연간 실적도 보여 드려요.</p>';
+  if (!annual) return card.issued ? '' : '<p class="mute">혜택 수정에서 발급월을 넣으면 연간 실적도 보여 드려요.</p>';
   const { from, to, spent, next, done } = annual, ym = (m) => m.replace('-', '.');
   const first = state.txs[0]?.date.slice(0, 7);
   return `<div class="benefit"><div class="row"><span>연간 실적 <span class="mute">${ym(from)}~${ym(to)}</span></span><span class="num">${won(spent)}</span></div>
@@ -141,31 +145,44 @@ function annualPanel({ card, annual }) {
     ${!first || first > from ? '<br><span class="warn">올린 내역이 이 기간의 처음부터 있지 않아서 실제보다 적을 수 있어요.</span>' : ''}</p></div>`;
 }
 
+/** 파일에 이 카드의 최근 결제가 빠져 있으면 알아챌 수 있게 마지막 결제일을 보여준다. */
+function freshness(card) {
+  const files = state.txs.filter((t) => !t.manual);
+  if (!files.length || pastMonth) return '';
+  const last = files.findLast((t) => belongsTo(card, t))?.date;
+  if (!last) return '<p class="warn">올린 파일에 이 카드 결제가 없어요. 쓰는 카드라면 뱅크샐러드에 연결됐는지 확인하세요.</p>';
+  const late = Date.parse(files.at(-1).date) - Date.parse(last) >= 7 * 864e5;
+  return late ? `<p class="warn">파일에 ${md(last)} 이후 결제가 없어요. 그 뒤에도 썼다면 뱅크샐러드 연결을 확인하세요.</p>` : `<p class="mute">파일의 마지막 결제 ${md(last)}</p>`;
+}
+
 function cardPanel(s) {
-  const { card } = s;
-  const applied = s.tier < 0 ? `<span class="warn">지난달 실적이 부족해서 ${s.usage.some((u) => u.active) ? '실적 조건이 있는 혜택은 이번 달에 받을 수 없어요' : '이번 달 혜택이 없어요'}</span>`
-    : !card.tiers.length ? '이번 달 혜택 적용 중'
-    : s.free && s.prev < card.tiers[0] ? '실적 조건 없이 혜택 적용 중'
-    : `지난달 ${won(s.prev)} 사용, ${won(card.tiers[s.tier])} 구간 적용 중`;
+  const { card } = s, m = pastMonth || thisMonth(), when = pastMonth ? monthName(m) : '이번 달', before = pastMonth ? '전달' : '지난달';
+  const typed = card.reported?.[m];
+  const applied = s.tier < 0 ? `<span class="warn">${before} 실적이 부족해서 ${s.usage.some((u) => u.active) ? `실적 조건이 있는 혜택은 ${when}에 받을 수 없어요` : `${when} 혜택이 없어요`}</span>`
+    : !card.tiers.length ? `${when} 혜택 적용`
+    : s.free && s.prev < card.tiers[0] ? '실적 조건 없이 혜택 적용'
+    : `${before} ${won(s.prev)} 사용, ${won(card.tiers[s.tier])} 구간 적용`;
   return `<section class="panel">
     <div class="head">${artOf(card)}<div><h3>${esc(card.name)}</h3><span class="big num">${won(s.now)}</span></div></div>
     ${card.tiers.length ? bar(s.now, s.nextMin ?? 1, true) : ''}
+    ${typed ? `<p class="mute">카드사 앱 금액 ${won(typed.amount)} 기준 (${md(typed.at)} 입력)</p>` : ''}
     <p class="mute">${performanceText(s)}</p>
+    ${freshness(card)}
     <p class="mute">${applied}${Number.isFinite(s.totalCap) && s.tier >= 0 ? `<br>카드 전체 한도 ${won(s.totalCap)} 중 ${won(s.totalUsed)} 받음` : ''}</p>
     ${annualPanel(s)}
     ${s.usage.filter((u) => u.active).map((u) => `<div class="benefit">
-      <div class="row"><span>${esc(u.benefit.name)}</span><span class="num">${Number.isFinite(u.cap)
+      <div class="row"><span>${esc(u.benefit.name)}</span><span class="num">${Number.isFinite(u.cap) && !pastMonth
         ? (u.left > 0 ? `${won(u.left)} 남음` : '한도 다 씀') : `${won(u.used)} 받음`}</span></div>
       ${Number.isFinite(u.cap) ? bar(u.spent, u.cap) : ''}
       ${u.benefit.maxCount ? `<span class="mute">${u.benefit.maxCount}회 중 ${u.count}회 사용</span>` : ''}
     </div>`).join('')}
     ${card.note ? `<details><summary>이 카드 참고사항</summary><p class="mute note">${esc(card.note)}</p></details>` : ''}
-    <div class="actions"><button data-act="txs" data-id="${esc(card.id)}">이번 달 내역</button><button data-act="edit-card" data-id="${esc(card.id)}">혜택 수정</button></div>
+    <div class="actions"><button data-act="txs" data-id="${esc(card.id)}">${when} 내역</button>${card.tiers.length ? `<button data-act="report" data-id="${esc(card.id)}">실적 맞추기</button>` : ''}<button data-act="edit-card" data-id="${esc(card.id)}">혜택 수정</button></div>
   </section>`;
 }
 
-const unregistered = () => {
-  const known = new Set(state.cards.flatMap((c) => c.methods));
+const unregistered = (all) => {
+  const known = new Set([...state.cards.flatMap((c) => c.methods), ...(all ? [] : state.hidden)]);
   const count = new Map();
   for (const t of state.txs) if (t.method && !known.has(t.method)) count.set(t.method, (count.get(t.method) || 0) + 1);
   return [...count].sort((a, b) => b[1] - a[1]);
@@ -180,10 +197,11 @@ const suggested = () => {
 const unregisteredPanel = () => {
   const list = unregistered();
   const known = suggested().size;
-  return list.length ? `<h2>아직 등록하지 않은 결제수단</h2>
+  return (list.length ? `<h2>아직 등록하지 않은 결제수단</h2>
     ${known ? `<div class="panel"><p>이 중 <b>${known}장</b>은 혜택 조건이 준비돼 있어요. 직접 입력하지 않아도 돼요.</p>
       <button class="main" data-act="catalog">조건 자동으로 채우기</button></div>` : ''}<ul class="list panel">${list.map(([m, n]) => `
-    <li class="row"><span>${esc(m)}<br><span class="mute">${n}건</span></span><button data-act="link-method" data-method="${esc(m)}">카드 등록</button></li>`).join('')}</ul>` : '';
+    <li class="row"><span>${esc(m)}<br><span class="mute">${n}건</span></span><span class="actions"><button data-act="link-method" data-method="${esc(m)}">카드 등록</button><button data-act="hide" data-method="${esc(m)}">숨기기</button></span></li>`).join('')}</ul>` : '')
+    + (state.hidden.length ? `<button class="link" data-act="unhide">숨긴 결제수단 ${state.hidden.length}개 다시 보기</button>` : '');
 };
 
 const views = {
@@ -193,15 +211,21 @@ const views = {
         ${importForm()}<button data-act="catalog">내 카드 고르기</button>
         <button class="link" data-act="demo">예시 데이터로 먼저 둘러보기</button>`;
     }
-    const list = statuses();
+    const month = pastMonth || thisMonth(), list = statuses(month);
     const got = list.reduce((n, s) => n + s.gained, 0);
     const soon = upcoming(state.cards, state.events, today()).filter((x) => x.days >= 0 && x.days <= 14);
     const last = state.txs.findLast((t) => !t.manual)?.date;
     const manual = state.txs.filter((t) => t.manual).length;
+    const first = state.txs[0]?.date.slice(0, 7) ?? month;
+    const nav = `<div class="actions">${pastMonth ? '' : '<button data-act="sms">결제 문자 붙여넣기</button>'}${month > first ? `<button data-act="month" data-month="${shiftMonth(month, -1)}">${monthName(shiftMonth(month, -1))} 보기</button>` : ''}${pastMonth ? `<button data-act="month" data-month="${shiftMonth(month, 1)}">${monthName(shiftMonth(month, 1))} 보기</button>` : ''}</div>`;
+    if (pastMonth) {
+      return `<h1>${monthName(month)} 예상 혜택 <span class="num">${won(got)}</span></h1>
+        <p class="mute">지금 등록된 혜택 조건으로 계산했어요. 그때 조건과 다를 수 있어요.${month === first ? ' 올린 내역의 첫 달이라 그 전달 실적은 알 수 없어요.' : ''}</p>${demoBanner()}${nav}${list.map(cardPanel).join('')}`;
+    }
     return `<h1>${+today().slice(5, 7)}월 예상 혜택 <span class="num">${won(got)}</span></h1>
       <p class="mute">${last ? `${md(last)} 결제까지 반영했어요.` : '아직 올린 파일이 없어요.'}${manual ? ` 직접 기록한 ${manual}건도 포함했어요.` : ''} 실제 청구 금액과 다를 수 있어요.</p>
       ${demoBanner()}
-      <button data-act="sms">결제 문자 붙여넣기</button>
+      ${nav}
       ${soon.length ? `<div class="panel">${soon.map((x) => `<div class="row"><span>${esc(x.title)}</span><b>${dday(x.days)}</b></div>`).join('')}</div>` : ''}
       ${list.map(cardPanel).join('')}
       ${unregisteredPanel()}`;
@@ -221,9 +245,9 @@ const views = {
     return `<h1>챙길 일정</h1><p class="mute">캘린더에 넣으면 7일 전과 1일 전에 아이폰이 알려 줘요.</p>${demoBanner()}
       ${list.length ? `<ul class="list panel">${list.map((x) => `<li>
         <div class="row"><b>${esc(x.title)}</b><b class="${x.days >= 0 && x.days <= 7 ? 'warn' : ''}">${dday(x.days)}</b></div>
-        <div class="row"><span class="mute">${esc(x.kind)} · ${x.date.replaceAll('-', '.')}${x.amount ? ` · ${won(x.amount)}` : ''}</span>
+        <div class="row"><span class="mute">${esc(x.kind)} · ${x.guess ? `${+x.date.slice(0, 4)}년 ${+x.date.slice(5, 7)}월쯤, 발급월로 짐작` : x.date.replaceAll('-', '.')}${x.amount ? ` · ${won(x.amount)}` : ''}</span>
         ${x.event ? `<button class="link" data-act="edit-event" data-id="${esc(x.id)}">수정</button>` : ''}</div></li>`).join('')}</ul>`
-        : '<p class="panel">등록한 일정이 없어요. 바우처 만료일이나 이벤트 마감일을 추가해 보세요. 연회비는 카드 정보에 월을 넣으면 자동으로 나와요.</p>'}
+        : '<p class="panel">등록한 일정이 없어요. 바우처 만료일이나 이벤트 마감일을 추가해 보세요. 연회비는 카드 정보에 발급월이나 청구월을 넣으면 자동으로 나와요.</p>'}
       <div class="actions"><button class="main" data-act="new-event">일정 추가</button>
       ${list.some((x) => x.days >= 0) ? '<button data-act="ics">캘린더에 넣기</button>' : ''}</div>`;
   },
@@ -301,7 +325,7 @@ const benefitFields = (b = {}) => `<fieldset data-benefit data-id="${esc(b.id ||
 const imagePreview = (src) => `<span class="art"><img src="${esc(src)}" alt="넣은 카드 이미지"></span><button type="button" class="danger" data-act="drop-image">이미지 빼기</button>`;
 
 function editCard(card) {
-  const methods = [...new Set([...card.methods, ...unregistered().map(([m]) => m)])];
+  const methods = [...new Set([...card.methods, ...unregistered(true).map(([m]) => m)])];
   openSheet(`<form data-form="card" data-id="${esc(card.id || '')}">
     <h2>${card.id ? '카드 수정' : '카드 등록'}</h2>
     <label>카드 이름<input name="name" value="${esc(card.name)}" required></label>
@@ -315,7 +339,7 @@ function editCard(card) {
     <label>발급월<small>연간 실적과 발급 초기 실적 면제를 계산할 때 써요.</small><input type="month" name="issued" value="${esc(card.issued)}" placeholder="2026-11"></label>
     <label>실적 면제 종료월<small>카드사가 따로 알려 준 달이 있을 때만 넣어요. 이 달까지는 실적이 없어도 혜택을 줘요.</small><input type="month" name="graceUntil" value="${esc(card.graceUntil)}" placeholder="2027-01"></label>
     <div class="two"><label>연회비<input name="fee" value="${esc(card.fee || '')}"></label>
-    <label>연회비 청구월<input type="number" name="feeMonth" min="1" max="12" value="${esc(card.feeMonth || '')}"></label></div>
+    <label>연회비 청구월<small>비우면 발급월로 짐작해요.</small><input type="number" name="feeMonth" min="1" max="12" value="${esc(card.feeMonth || '')}"></label></div>
     <div id="benefits">${card.benefits.map(benefitFields).join('')}</div>
     <button type="button" data-act="add-benefit">혜택 추가</button>
     <label>참고사항<textarea name="note" rows="4">${esc(card.note)}</textarea></label>
@@ -378,8 +402,19 @@ function renderSms(text) {
   }).join('') + (failed ? `<p class="warn">${failed}건은 승인 문자로 읽지 못했어요.</p>` : '');
 }
 
+function openReport(id) {
+  const card = state.cards.find((c) => c.id === id), m = pastMonth || thisMonth();
+  openSheet(`<form data-form="report" data-id="${esc(id)}"><h2>실적 맞추기</h2>
+    <p>${esc(card.name)}</p>
+    <p class="mute">카드사 앱에 나온 실적 인정 금액을 넣으면 그 금액으로 계산해요. 이후 결제는 자동으로 더해요. 비우면 내역으로 계산해요.</p>
+    ${[m, shiftMonth(m, -1)].map((x) => `<label>${monthName(x)} 실적<input name="${x}" value="${card.reported?.[x]?.amount ?? ''}" placeholder="비워 두면 내역으로 계산" inputmode="numeric" autocomplete="off"></label>`).join('')}
+    <p class="warn" data-error></p>
+    <div class="actions"><button class="main">저장</button><button type="button" data-act="close">취소</button></div></form>`);
+}
+
 function showTxs(id) {
-  const s = statuses().find((x) => x.card.id === id);
+  const month = pastMonth || thisMonth(), when = pastMonth ? monthName(month) : '이번 달';
+  const s = statuses(month).find((x) => x.card.id === id);
   const counts = (t) => countsForPerformance(s.card, t, state.overrides);
   const out = s.txs.filter((t) => !counts(t));
   const byMethod = new Map(s.card.methods.map((m) => [m, 0]));
@@ -387,7 +422,8 @@ function showTxs(id) {
     const m = t.method || '직접 기록';
     byMethod.set(m, (byMethod.get(m) ?? 0) + t.amount);
   }
-  openSheet(`<h2>${esc(s.card.name)} 이번 달 내역</h2>
+  openSheet(`<h2>${esc(s.card.name)} ${when} 내역</h2>
+    ${s.card.reported?.[month] ? '<p class="warn">카드사 앱 금액으로 맞춘 달이에요. 금액을 넣기 전의 결제는 체크를 바꿔도 실적이 그대로예요.</p>' : ''}
     <p class="mute">연결된 결제수단: ${[...byMethod].map(([m, n]) => `${esc(m)} ${won(n)}`).join(' / ') || '없음'}</p>
     ${out.length ? `<p><b>실적에서 뺀 결제 ${out.length}건, ${won(out.reduce((n, t) => n + t.amount, 0))}</b>을 맨 위에 모았어요.</p>` : ''}
     <p class="mute">체크한 결제만 실적에 들어가요. 카드사 앱과 다르면 직접 바꾸세요. 초록색은 계산된 혜택이에요.</p>
@@ -395,7 +431,7 @@ function showTxs(id) {
       <span>${esc(t.name)}<small>${md(t.date)} · ${won(t.amount)} · ${t.manual ? '직접 기록' : esc(t.cat)}</small>
       ${t.fx ? `<small>${esc(t.fx)} 결제, 원화는 어림한 금액이에요</small>` : ''}${t.transfer ? '<small class="warn">뱅크샐러드가 이체로 분류했어요. 카드 결제가 맞으면 체크하세요.</small>' : ''}
       ${(s.gainsByTx.get(t) || []).map((g) => `<small class="gain">${esc(g.name)} ${won(g.got)}</small>`).join('')}</span></label>
-      ${t.manual ? `<button class="link danger" data-act="drop-tx" data-tx-id="${esc(t.id)}" data-id="${esc(id)}">이 기록 지우기</button>` : ''}`).join('') : '<p>이번 달 결제가 없어요.</p>'}
+      ${t.manual ? `<button class="link danger" data-act="drop-tx" data-tx-id="${esc(t.id)}" data-id="${esc(id)}">이 기록 지우기</button>` : ''}`).join('') : `<p>${when} 결제가 없어요.</p>`}
     <div class="actions"><button data-act="close">닫기</button></div>`);
 }
 
@@ -484,8 +520,9 @@ const forms = {
       const old = state.demo ? [] : state.txs, seen = new Set(old.map((t) => t.method));
       const fresh = [...new Set(txs.map((t) => t.method))].filter((m) => m && !seen.has(m) && !state.cards.some((c) => c.methods.includes(m)));
       const cards = state.demo ? [] : linkMethods(state.cards, fresh);
-      if (!save({ ...base, cards, txs: mergeImport(old, txs), importedAt: today() })) return;
+      if (!save({ ...base, cards, txs: mergeImport(old, txs, cards), importedAt: today() })) return;
       tab = 'home';
+      pastMonth = '';
       render();
       scrollTo(0, 0);
       toast(`결제 ${txs.length.toLocaleString()}건을 읽었어요.${foreign ? ` 환율을 모르는 외화 ${foreign}건은 뺐어요.` : ''}`);
@@ -545,6 +582,22 @@ const forms = {
     const skipped = items.length - added;
     toast(`${added}건을 기록했어요.${skipped ? ` 이미 있는 ${skipped}건은 뺐어요.` : ''}`);
   },
+  report(form) {
+    const card = state.cards.find((c) => c.id === form.dataset.id), reported = { ...card.reported }, d = new Date();
+    const at = `${today()}${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    try {
+      for (const [m, v] of new FormData(form)) {
+        const amount = money(v, `${monthName(m)} 실적`);
+        if (amount === null) delete reported[m];
+        else if (reported[m]?.amount !== amount) reported[m] = { amount, at };
+      }
+    } catch (e) {
+      if (!(e instanceof InputError)) throw e;
+      $('[data-error]', form).textContent = e.message;
+      return;
+    }
+    if (save({ cards: upsert(state.cards, { ...card, reported }) })) sheet.close();
+  },
   event(form) {
     const f = new FormData(form);
     const item = { id: form.dataset.id || newId(), title: f.get('title').trim(), kind: f.get('kind'), date: f.get('date') };
@@ -553,7 +606,11 @@ const forms = {
 };
 
 const acts = {
-  tab: (b) => { tab = b.dataset.tab; render(); scrollTo(0, 0); },
+  tab: (b) => { tab = b.dataset.tab; pastMonth = ''; render(); scrollTo(0, 0); },
+  month: (b) => { pastMonth = b.dataset.month < thisMonth() ? b.dataset.month : ''; render(); scrollTo(0, 0); },
+  report: (b) => openReport(b.dataset.id),
+  hide: (b) => save({ hidden: [...state.hidden, b.dataset.method] }),
+  unhide: () => save({ hidden: [] }),
   demo: () => save(demoState(today())),
   'clear-demo': () => save({ ...EMPTY, demo: false }),
   quick: (b) => { query = b.dataset.q; $('#q').value = query; renderResult(); },

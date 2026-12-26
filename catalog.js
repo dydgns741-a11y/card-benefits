@@ -10,6 +10,8 @@ const COMMON = ['상품권', '기프트카드', '선불카드', '관리비', '�
 
 /** 처음에 잘못 넣은 제외 항목. 사용자가 손대지 않은 카드에서만 지운다. 테슬라는 내역에 영문으로 찍혀서 함께 넣는다. */
 const SAMSUNG_TOLLS = ['하이패스', '통행료', '도로공사'];
+const SAMSUNG_GAS = ['SK에너지', 'GS칼텍스']; // 주유까지 충전 할인으로 계산하던 항목
+const same = (a, b) => [...a].sort().join() === [...b].sort().join();
 export function fixOldCard(card) {
   const now = CATALOG.find((c) => c.key === card.catalog);
   if (card.catalog === 'hyundai-zero-ed2-point' && card.benefits.length === 2 && !card.benefits.some((b) => b.keywords.includes('식사'))) {
@@ -17,7 +19,12 @@ export function fixOldCard(card) {
   }
   if (card.catalog !== 'samsung-id-ev') return card;
   const untouched = [...COMMON, ...SAMSUNG_TOLLS, '대중교통', '지하철', '버스', '택시', '납입금'].join() === card.exclude.join();
-  const benefits = card.benefits.map((b) => (b.keywords.includes('테슬라') && !b.keywords.includes('Tesla') ? { ...b, keywords: [...b.keywords, 'Tesla'] } : b));
+  const benefits = card.benefits.map((b) => {
+    if (!b.keywords.includes('테슬라')) return b;
+    const keywords = b.keywords.includes('Tesla') ? b.keywords : [...b.keywords, 'Tesla'];
+    const fresh = now.benefits[0].keywords;
+    return { ...b, keywords: same(keywords, [...fresh, ...SAMSUNG_GAS]) ? [...fresh] : keywords };
+  });
   return { ...card, benefits, ...(untouched && { exclude: [...now.exclude], note: now.note }) };
 }
 
@@ -48,7 +55,7 @@ export const CATALOG = [
     exclude: [...COMMON, '대중교통', '지하철', '버스', '택시', '납입금'],
     benefits: [
       { name: '전기차 충전', type: 'rate', value: [50, 70], caps: [20000, 30000],
-        keywords: ['전기차', '환경부', '환경협회', '파워큐브', '테슬라', 'Tesla', '차지비', '지커넥트', '지에스커넥트', '일렉링크', '채비', '이피트', 'E-pit', '소프트베리', '에버온', '에스트래픽', 'SK에너지', 'GS칼텍스'] },
+        keywords: ['전기차', '환경부', '환경협회', '파워큐브', '테슬라', 'Tesla', '차지비', '지커넥트', '지에스커넥트', '일렉링크', '채비', '이피트', 'E-pit', '소프트베리', '에버온', '에스트래픽'] },
       { name: '하이패스·주차·대리 10%', type: 'rate', value: 10, caps: [5000], keywords: ['하이패스', '통행료', '도로공사', '케이엠파크', '카카오T대리', '대리운전'] },
       { name: '배달앱 10%', type: 'rate', value: 10, caps: [5000, 10000], keywords: ['배달의민족', '배민', '우아한형제들', '쿠팡이츠'] },
       { name: '스트리밍 20%', type: 'rate', value: 20, caps: [5000], keywords: ['넷플릭스', '웨이브', '티빙', '왓챠', '멜론', 'FLO'] },
