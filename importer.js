@@ -162,6 +162,9 @@ function toTime(v) {
   return m ? `${pad(m[1])}:${m[2]}` : '';
 }
 
+/** 원화로 어림할 때 쓰는 2026-12-24 매매기준율. 표에 없는 통화는 읽지 않는다. */
+const WON_PER = { USD: 1338.2, EUR: 1428.39, JPY: 8.2679, CNY: 199.35 };
+
 export function rowsToTransactions(sheets) {
   const need = ['날짜', '내용', '금액', '결제수단'];
   for (const rows of sheets) {
@@ -177,19 +180,22 @@ export function rowsToTransactions(sheets) {
       const raw = at(row, '금액');
       const amount = typeof raw === 'number' ? raw : Number(String(raw).replace(/[,\s원]/g, '') || NaN);
       if (!date || !Number.isFinite(amount) || amount === 0) continue;
-      if (head.includes('타입') && text(row, '타입') !== '지출') continue;
-      const currency = text(row, '화폐');
-      if (currency && currency !== 'KRW' && currency !== '원') { foreign++; continue; }
+      const kind = text(row, '타입');
+      if (head.includes('타입') && kind !== '지출' && kind !== '이체') continue;
+      const currency = text(row, '화폐').toUpperCase(), abroad = currency && currency !== 'KRW' && currency !== '원';
+      if (abroad && !WON_PER[currency]) { foreign++; continue; }
       txs.push({
         date, time: toTime(at(row, '시간') === '' ? at(row, '날짜') : at(row, '시간')),
-        name: text(row, '내용'), cat: text(row, '대분류'), sub: text(row, '소분류'),
-        method: text(row, '결제수단'), amount,
+        name: text(row, '내용'), cat: text(row, '대분류'), sub: abroad ? `${text(row, '소분류')} 해외` : text(row, '소분류'),
+        method: text(row, '결제수단'), amount: abroad ? Math.round(amount * WON_PER[currency]) : amount,
+        ...(abroad && { fx: `${currency} ${Math.abs(amount)}` }), ...(kind === '이체' && { transfer: true }),
       });
     }
     // 앱 내부에서는 쓴 돈을 양수, 취소를 음수로 통일한다.
-    const sign = txs.filter((t) => t.amount < 0).length >= txs.length / 2 ? -1 : 1;
+    const spend = txs.filter((t) => !t.transfer);
+    const sign = spend.filter((t) => t.amount < 0).length >= spend.length / 2 ? -1 : 1;
     txs.forEach((t) => { t.amount *= sign; });
-    return { txs, foreign };
+    return { txs: txs.filter((t) => !t.transfer || t.amount > 0), foreign };
   }
   throw new Error('"가계부 내역" 표를 찾지 못했어요. 날짜, 내용, 금액, 결제수단 열이 있는 파일인지 확인해 주세요.');
 }

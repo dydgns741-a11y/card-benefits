@@ -66,6 +66,40 @@ const bar = (v, max, goal) => {
   return `<div class="bar ${pct >= 100 && !goal ? 'full' : ''}"><i style="width:${pct}%"></i></div>`;
 };
 
+/** 카드 그림. 직접 넣은 이미지가 있으면 그것을, 없으면 색과 이름으로 그린다. */
+function artOf(c) {
+  if (c.image) return `<img class="art" src="${esc(c.image)}" alt="">`;
+  const a = CATALOG.find((x) => x.key === (c.catalog ?? c.key))?.art ?? {
+    bg: `hsl(${[...c.name].reduce((n, ch) => (n * 31 + ch.codePointAt(0)) % 360, 7)} 35% 38%)`, fg: '#ffffff', label: c.name.slice(0, 4),
+  };
+  return `<span class="art" aria-hidden="true" style="background:${a.bg};color:${a.fg}">${esc(a.label)}</span>`;
+}
+
+/** 저장 공간을 아끼려고 작게 줄인다. 원본은 저장하지 않는다. */
+async function shrinkImage(file) {
+  const src = await new Promise((done, fail) => { // blob: 주소는 CSP가 막아서 data:로 읽는다
+    const r = new FileReader();
+    r.onload = () => done(r.result);
+    r.onerror = () => fail(r.error);
+    r.readAsDataURL(file);
+  });
+  const img = await new Promise((done, fail) => { // decode()는 큰 그림에서 끝나지 않는 때가 있다
+    const x = new Image();
+    x.onload = () => done(x);
+    x.onerror = fail;
+    x.src = src;
+  });
+  const k = Math.min(1, 320 / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(img.naturalWidth * k);
+  canvas.height = Math.round(img.naturalHeight * k);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.82);
+}
+
 /* ---------- 화면 ---------- */
 
 const importForm = () => `
@@ -106,7 +140,7 @@ function cardPanel(s) {
     : s.free && s.prev < card.tiers[0] ? '실적 조건 없이 혜택 적용 중'
     : `지난달 ${won(s.prev)} 사용, ${won(card.tiers[s.tier])} 구간 적용 중`;
   return `<section class="panel">
-    <div class="row"><h3>${esc(card.name)}</h3><span class="big num">${won(s.now)}</span></div>
+    <div class="head">${artOf(card)}<div><h3>${esc(card.name)}</h3><span class="big num">${won(s.now)}</span></div></div>
     ${card.tiers.length ? bar(s.now, s.nextMin ?? 1, true) : ''}
     <p class="mute">${performanceText(s)}</p>
     <p class="mute">${applied}${Number.isFinite(s.totalCap) && s.tier >= 0 ? `<br>카드 전체 한도 ${won(s.totalCap)} 중 ${won(s.totalUsed)} 받음` : ''}</p>
@@ -191,7 +225,7 @@ const views = {
       ${state.importedAt ? `<p class="mute">마지막으로 올린 날 ${state.importedAt.replaceAll('-', '.')} · 결제 ${state.txs.length.toLocaleString()}건</p>` : ''}
       ${importForm()}
       <h2>내 카드</h2>
-      ${state.cards.length ? `<ul class="list panel">${state.cards.map((c) => `<li class="row"><span>${esc(c.name)}<br><span class="mute">혜택 ${c.benefits.length}개</span></span>
+      ${state.cards.length ? `<ul class="list panel">${state.cards.map((c) => `<li class="row"><span class="who">${artOf(c)}<span>${esc(c.name)}<br><span class="mute">혜택 ${c.benefits.length}개</span></span></span>
         <button data-act="edit-card" data-id="${esc(c.id)}">수정</button></li>`).join('')}</ul>` : '<p class="mute">등록한 카드가 없어요.</p>'}
       <div class="actions"><button class="main" data-act="catalog">목록에서 카드 추가</button>
       <button data-act="new-card">카드 직접 추가</button></div>
@@ -223,7 +257,7 @@ function renderResult() {
   if (Number.isNaN(typed)) { box.innerHTML = '<p class="warn">금액은 15000이나 1만5천처럼 적어 주세요.</p>'; return; }
   const list = recommend(statuses(), query, typed || 10000, state.txs);
   box.innerHTML = `<ul class="list panel">${list.map((r, i) => `<li>
-    <div class="row"><b class="${i ? '' : 'big'}">${esc(r.status.card.name)}</b><b class="num ${i ? '' : 'big'}">${r.gain ? `${won(r.gain)} 혜택` : '혜택 없음'}</b></div>
+    <div class="row"><span class="who">${artOf(r.status.card)}<b class="${i ? '' : 'big'}">${esc(r.status.card.name)}</b></span><b class="num ${i ? '' : 'big'}">${r.gain ? `${won(r.gain)} 혜택` : '혜택 없음'}</b></div>
     <span class="mute">${esc(r.why)}${r.reaches ? '. 이 결제로 다음 실적 구간을 채워요' : r.fills ? `. 다음 구간까지 ${won(r.status.toNext)}` : ''}</span>
     ${typed ? `<div><button class="link" data-act="paid" data-id="${esc(r.status.card.id)}">이 카드로 결제했어요</button></div>` : ''}</li>`).join('')}</ul>
     ${typed ? '' : '<p class="mute">결제 금액을 넣으면 결제를 바로 기록할 수 있어요.</p>'}`;
@@ -256,11 +290,16 @@ const benefitFields = (b = {}) => `<fieldset data-benefit data-id="${esc(b.id ||
   <label class="check"><input type="checkbox" name="outside" ${b.outside ? 'checked' : ''}>카드 전체 월 한도와 별개예요</label>
   <button type="button" class="danger" data-act="drop-benefit">이 혜택 빼기</button></fieldset>`;
 
+const imagePreview = (src) => `<img class="art" src="${esc(src)}" alt="넣은 카드 이미지"><button type="button" class="danger" data-act="drop-image">이미지 빼기</button>`;
+
 function editCard(card) {
   const methods = [...new Set([...card.methods, ...unregistered().map(([m]) => m)])];
   openSheet(`<form data-form="card" data-id="${esc(card.id || '')}">
     <h2>${card.id ? '카드 수정' : '카드 등록'}</h2>
     <label>카드 이름<input name="name" value="${esc(card.name)}" required></label>
+    <label>카드 이미지<small>카드사 앱이나 홈페이지에서 저장한 그림을 넣어요. 이 기기에만 저장돼요. 카드번호가 보이는 사진은 쓰지 마세요.</small><input type="file" data-image accept="image/*"></label>
+    <input type="hidden" name="image" value="${esc(card.image)}">
+    <div class="actions" data-preview>${card.image ? imagePreview(card.image) : ''}</div>
     ${methods.length ? `<fieldset><legend>뱅크샐러드 결제수단</legend>${methods.map((m) => `<label class="check"><input type="checkbox" name="method" value="${esc(m)}" ${card.methods.includes(m) ? 'checked' : ''}>${esc(m)}</label>`).join('')}</fieldset>` : ''}
     <label>전월실적 구간<small>예: 30만, 60만. 조건이 없으면 비워 두세요.</small><input name="tiers" value="${esc(list(card.tiers))}"></label>
     <label>카드 전체 월 한도<small>여러 혜택을 합친 한도가 있을 때만, 구간 순서대로 적어요.</small><input name="totalCaps" value="${esc(list(card.totalCaps))}"></label>
@@ -292,7 +331,7 @@ function openCatalog() {
   openSheet(`<form data-form="catalog"><h2>내 카드 고르기</h2>
     <p class="mute">2026년 12월 26일에 확인한 조건이에요. 추가한 뒤에 고칠 수 있어요.${pre.size ? ' 올린 내역에 있는 카드는 미리 체크해 뒀어요.' : ''}</p>
     ${CATALOG.map((c) => `<label class="check"><input type="checkbox" name="key" value="${c.key}" ${have.has(c.key) ? 'disabled' : pre.has(c.key) ? 'checked' : ''}>
-      <span>${esc(c.name)}<small>${have.has(c.key) ? '이미 추가했어요' : c.fee ? `연회비 ${won(c.fee)}` : '연회비 없음'}</small></span></label>
+      ${artOf(c)}<span>${esc(c.name)}<small>${have.has(c.key) ? '이미 추가했어요' : c.fee ? `연회비 ${won(c.fee)}` : '연회비 없음'}</small></span></label>
       ${have.has(c.key) ? '' : `<label data-issued ${pre.has(c.key) ? '' : 'hidden'}>발급월 <small>모르면 비워 두세요.</small><input type="month" name="issued-${c.key}" placeholder="2026-11"></label>`}`).join('')}
     <div class="actions"><button class="main">추가</button><button type="button" data-act="close">취소</button></div></form>`);
 }
@@ -336,7 +375,7 @@ function showTxs(id) {
   const counts = (t) => countsForPerformance(s.card, t, state.overrides);
   const out = s.txs.filter((t) => !counts(t));
   const byMethod = new Map(s.card.methods.map((m) => [m, 0]));
-  for (const t of s.txs) {
+  for (const t of s.txs.filter((x) => !x.transfer)) {
     const m = t.method || '직접 기록';
     byMethod.set(m, (byMethod.get(m) ?? 0) + t.amount);
   }
@@ -346,6 +385,7 @@ function showTxs(id) {
     <p class="mute">체크한 결제만 실적에 들어가요. 카드사 앱과 다르면 직접 바꾸세요. 초록색은 계산된 혜택이에요.</p>
     ${s.txs.length ? [...out.toReversed(), ...s.txs.filter(counts).toReversed()].map((t) => `<label class="check"><input type="checkbox" data-tx="${esc(txKey(t))}" ${counts(t) ? 'checked' : ''}>
       <span>${esc(t.name)}<small>${md(t.date)} · ${won(t.amount)} · ${t.manual ? '직접 기록' : esc(t.cat)}</small>
+      ${t.fx ? `<small>${esc(t.fx)} 결제, 원화는 어림한 금액이에요</small>` : ''}${t.transfer ? '<small class="warn">뱅크샐러드가 이체로 분류했어요. 카드 결제가 맞으면 체크하세요.</small>' : ''}
       ${(s.gainsByTx.get(t) || []).map((g) => `<small class="gain">${esc(g.name)} ${won(g.got)}</small>`).join('')}</span></label>
       ${t.manual ? `<button class="link danger" data-act="drop-tx" data-tx-id="${esc(t.id)}" data-id="${esc(id)}">이 기록 지우기</button>` : ''}`).join('') : '<p>이번 달 결제가 없어요.</p>'}
     <div class="actions"><button data-act="close">닫기</button></div>`);
@@ -376,7 +416,7 @@ function readCard(form) {
     id: form.dataset.id || newId(), name: f.get('name').trim(), note: f.get('note').trim(),
     methods: f.getAll('method'), tiers, totalCaps: moneyList(f.get('totalCaps'), '카드 전체 월 한도'),
     exclude: words(f.get('exclude')), graceUntil: monthOf(f.get('graceUntil')), issued: monthOf(f.get('issued')),
-    fee: money(f.get('fee'), '연회비'), feeMonth: +f.get('feeMonth') || null,
+    image: f.get('image') || '', fee: money(f.get('fee'), '연회비'), feeMonth: +f.get('feeMonth') || null,
     benefits: [...form.querySelectorAll('[data-benefit]')].map((box) => {
       const g = (n) => $(`[name=${n}]`, box);
       const name = g('bname').value.trim(), type = g('type').value;
@@ -399,7 +439,7 @@ const blankCard = (method) => ({ name: method || '', methods: method ? [method] 
 
 function addFromCatalog(keys, issuedOf, method) {
   const picked = CATALOG.filter((c) => keys.includes(c.key));
-  const added = picked.map(({ key, events, ...c }) => ({
+  const added = picked.map(({ key, events, art, ...c }) => ({
     ...structuredClone(c), id: newId(), catalog: key, methods: method ? [method] : [], graceUntil: '', issued: issuedOf(key), feeMonth: null,
     benefits: c.benefits.map((b) => ({ ...structuredClone(b), id: newId() })),
   }));
@@ -428,7 +468,9 @@ const forms = {
     button.disabled = true;
     button.textContent = '읽는 중';
     try {
-      const { txs, foreign } = await importFile(await file.arrayBuffer(), form.password.value);
+      const { txs: read, foreign } = await importFile(await file.arrayBuffer(), form.password.value);
+      const isCard = (m) => state.cards.some((c) => c.methods.includes(m) || matchesAlias(c, m)) || CATALOG.some((c) => matchesAlias(c, m));
+      const txs = read.filter((t) => !t.transfer || isCard(t.method));
       if (!txs.length) throw new Error('파일에 지출 내역이 없어요.');
       const base = state.demo ? { ...EMPTY, demo: false } : {};
       const old = state.demo ? [] : state.txs, seen = new Set(old.map((t) => t.method));
@@ -438,7 +480,7 @@ const forms = {
       tab = 'home';
       render();
       scrollTo(0, 0);
-      toast(`결제 ${txs.length.toLocaleString()}건을 읽었어요.${foreign ? ` 외화 ${foreign}건은 뺐어요.` : ''}`);
+      toast(`결제 ${txs.length.toLocaleString()}건을 읽었어요.${foreign ? ` 환율을 모르는 외화 ${foreign}건은 뺐어요.` : ''}`);
       if (suggested().size) openCatalog();
     } catch (e) {
       toast(e.message);
@@ -522,6 +564,7 @@ const acts = {
   'new-card': (b) => editCard(blankCard(b.dataset.method)),
   'link-method': (b) => openLink(b.dataset.method),
   'add-benefit': () => $('#benefits').insertAdjacentHTML('beforeend', benefitFields()),
+  'drop-image': (b) => { b.form.elements.image.value = ''; $('[data-image]', b.form).value = ''; $('[data-preview]', b.form).innerHTML = ''; },
   'drop-benefit': (b) => b.closest('fieldset').remove(),
   'delete-card': (b) => {
     if (confirm('이 카드와 혜택 설정을 삭제할까요?') && save({ cards: state.cards.filter((c) => c.id !== b.form.dataset.id) })) sheet.close();
@@ -555,6 +598,18 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', async (e) => {
   if (e.target.form?.dataset.form === 'catalog' && e.target.name === 'key') {
     e.target.closest('label').nextElementSibling.hidden = !e.target.checked;
+  } else if (e.target.matches('[data-image]') && e.target.files[0]) {
+    const { form } = e.target, submit = $('button.main', form);
+    submit.disabled = true;
+    try {
+      const src = await shrinkImage(e.target.files[0]);
+      form.elements.image.value = src;
+      $('[data-preview]', form).innerHTML = imagePreview(src);
+    } catch {
+      toast('이미지를 읽지 못했어요. 다른 그림으로 해 보세요.');
+    } finally {
+      submit.disabled = false;
+    }
   } else if (e.target.dataset.tx) {
     save({ overrides: { ...state.overrides, [e.target.dataset.tx]: e.target.checked } });
   } else if (e.target.id === 'restore' && e.target.files[0]) {

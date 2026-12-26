@@ -21,6 +21,7 @@ export function fixOldCard(card) {
 export const CATALOG = [
   {
     key: 'woori-all-infinite', name: 'ALL 우리카드 Infinite', aliases: ['ALL우리카드'],
+    art: { bg: 'linear-gradient(135deg,#14213f,#2f4678)', fg: '#e9d9ae', label: 'ALL' },
     tiers: [500000], totalCaps: [], fee: 500000, graceMonths: 1,
     annual: [{ min: 10000000, reward: '다음 해 14,000포인트' }, { min: 20000000, reward: '보너스 5,000포인트' }],
     exclude: [...COMMON, '보육료', '유치원', '교통카드', '고속버스'],
@@ -37,6 +38,7 @@ export const CATALOG = [
   },
   {
     key: 'samsung-id-ev', name: '삼성 iD EV 카드', aliases: ['iDEV', '후불하이패스'],
+    art: { bg: 'linear-gradient(135deg,#1c6fd0,#38c1b4)', fg: '#ffffff', label: 'iD EV' },
     tiers: [300000, 600000], totalCaps: [], fee: 15000, graceMonths: 1,
     exclude: [...COMMON, '대중교통', '지하철', '버스', '택시', '납입금'],
     benefits: [
@@ -54,6 +56,7 @@ export const CATALOG = [
   },
   {
     key: 'kb-coupang-wow', name: '쿠팡 와우카드', aliases: ['와우카드'],
+    art: { bg: 'linear-gradient(135deg,#b3262b,#5b1a4b)', fg: '#ffffff', label: 'WOW' },
     tiers: [], totalCaps: [], fee: 20000, exclude: COMMON,
     benefits: [
       { name: '쿠팡·쿠팡이츠·쿠팡플레이 3.5%', type: 'rate', value: 3.5, caps: [35000], keywords: ['쿠팡'] },
@@ -70,6 +73,7 @@ export const CATALOG = [
   },
   {
     key: 'shinhan-narasarang-2026', name: '신한 나라사랑 체크', aliases: ['나라사랑'],
+    art: { bg: 'linear-gradient(135deg,#4d5f3a,#8a9a62)', fg: '#ffffff', label: '나라사랑' },
     tiers: [100000, 200000, 500000, 700000, 1000000], totalCaps: [5000, 20000, 30000, 40000, 50000], fee: 0, graceMonths: 1,
     exclude: [...COMMON, '수신료', '납입금'],
     benefits: [
@@ -94,7 +98,27 @@ export const CATALOG = [
 출처: 신한은행 안내 글(2026.10.16), 카드픽(2026.11.10).`,
   },
   {
+    key: 'hyundai-zero-ed2-point', name: '현대카드ZERO Edition2(포인트형)', aliases: ['ZERO Edition2(포인트형', 'ZERO MOBILE Edition2(포인트형'],
+    art: { bg: 'linear-gradient(135deg,#f4f4f2,#c9cbc9)', fg: '#2b2d2c', label: 'ZERO' },
+    tiers: [], totalCaps: [], fee: 10000,
+    exclude: [...COMMON, '관세', '상하수도', '납입금', '통행료', '도로공사', '하이패스', '고속버스'],
+    benefits: [
+      { name: '생활 필수 2.5% M포인트', type: 'rate', value: 1.67,
+        keywords: ['삼성페이', '네이버페이', '카카오페이', '스마일페이', 'Apple Pay', '애플페이', 'SSG페이', '쿠페이', '쿠팡', '11pay', '이마트', '홈플러스', '롯데마트',
+          'CU', '씨유', 'GS25', '지에스25', '세븐일레븐', '한식', '중식', '일식', '양식', '아시아음식', '뷔페', '고기', '치킨', '피자', '패스트푸드', '음식점',
+          '스타벅스', '폴바셋', '투썸', '커피빈', '이디야', '시내버스', '지하철', '택시', '대중교통'] },
+      { name: '모든 가맹점 1% M포인트', type: 'rate', value: 0.67, keywords: ['*'] },
+    ],
+    note: `1 M포인트를 3분의 2원으로 계산했어요(H-Coin으로 바꿔 카드대금에 쓸 때 기준). 제휴 가맹점이나 M몰에서는 1원으로 쓸 수 있어서 가치가 더 커요.
+전월실적 조건과 적립 한도가 없어요. 무이자할부로 낸 금액은 적립되지 않아요.
+일반음식점은 뱅크샐러드 분류로 찾아서 실제와 다를 수 있어요. 간편결제는 온라인 결제만 2.5%예요.
+GS칼텍스 주유는 리터당 60 M포인트인데, 내역에 주유량이 없어서 1%로 계산해요.
+이름에 MOBILE이 붙은 카드는 2.5% 적립 대상이 달라요. 그 카드라면 혜택을 고쳐야 해요.
+출처: 현대카드 공식 가이드북(2026.3.30).`,
+  },
+  {
     key: 'lotte-loca-split', name: 'LOCA 나누기 카드', aliases: ['LOCA나누기'],
+    art: { bg: 'linear-gradient(135deg,#2a2a2e,#6b6b74)', fg: '#ffffff', label: 'LOCA' },
     tiers: [], totalCaps: [], fee: 20000, exclude: COMMON, benefits: [],
     note: `할인이나 적립은 없고, 일시불을 이자 없이 나눠 내는 카드예요. 3만원 이상은 3개월, 30만원 이상은 3개월이나 6개월로 나눌 수 있어요.
 결제일 2영업일 전까지 롯데카드 앱에서 신청해야 해요. 신청하지 않으면 그대로 일시불이에요.

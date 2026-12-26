@@ -86,6 +86,7 @@ function gainsFor(s, text, amount) {
 export function countsForPerformance(card, t, overrides = {}) {
   const forced = overrides[txKey(t)];
   if (forced !== undefined) return forced;
+  if (t.transfer) return false; // 뱅크샐러드가 이체로 분류한 카드 결제는 직접 체크해야 센다
   if (hits(card.exclude, txText(t))) return false;
   return !matching(card, txText(t), t.amount).some((b) => b.noCount);
 }
@@ -118,7 +119,7 @@ export function cardStatus(card, allTxs, month, overrides = {}) {
   const usage = card.benefits.map((b) => ({ benefit: b, active: usable(b), cap: usable(b) ? capAt(b.caps, tier) : 0, used: 0, count: 0 }));
   const s = { card, tier, usage, totalCap: capAt(card.totalCaps, tier), totalUsed: 0, gainsByTx: new Map() };
   for (const t of txs) {
-    if (t.amount <= 0) continue;
+    if (t.amount <= 0 || (t.transfer && !overrides[txKey(t)])) continue;
     for (const { u, got } of gainsFor(s, txText(t), t.amount).items) {
       if (!got) continue;
       u.used += got; u.count++;
