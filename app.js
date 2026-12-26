@@ -60,9 +60,9 @@ const withCatalog = (c) => {
   return { ...c, annual, graceMonths };
 };
 const statuses = () => state.cards.map((c) => cardStatus(withCatalog(c), state.txs, today().slice(0, 7), state.overrides));
-const bar = (v, max) => {
+const bar = (v, max, goal) => {
   const pct = max > 0 ? Math.max(0, Math.min(100, (v / max) * 100)) : 0;
-  return `<div class="bar ${pct >= 100 ? 'full' : ''}"><i style="width:${pct}%"></i></div>`;
+  return `<div class="bar ${pct >= 100 && !goal ? 'full' : ''}"><i style="width:${pct}%"></i></div>`;
 };
 
 /* ---------- 화면 ---------- */
@@ -93,7 +93,7 @@ function annualPanel({ card, annual }) {
   const { from, to, spent, next, done } = annual, ym = (m) => m.replace('-', '.');
   const first = state.txs[0]?.date.slice(0, 7);
   return `<div class="benefit"><div class="row"><span>연간 실적 <span class="mute">${ym(from)}~${ym(to)}</span></span><span class="num">${won(spent)}</span></div>
-    ${bar(spent, next?.min ?? 1)}
+    ${bar(spent, next?.min ?? 1, true)}
     <p class="mute">${done.map((a) => `${esc(a.reward)} 달성. `).join('')}${next ? `<b>${won(next.min - spent)}</b> 더 쓰면 ${esc(next.reward)}` : ''}
     ${!first || first > from ? '<br><span class="warn">올린 내역이 이 기간의 처음부터 있지 않아서 실제보다 적을 수 있어요.</span>' : ''}</p></div>`;
 }
@@ -106,7 +106,7 @@ function cardPanel(s) {
     : `지난달 ${won(s.prev)} 사용, ${won(card.tiers[s.tier])} 구간 적용 중`;
   return `<section class="panel">
     <div class="row"><h3>${esc(card.name)}</h3><span class="big num">${won(s.now)}</span></div>
-    ${card.tiers.length ? bar(s.now, s.nextMin ?? 1) : ''}
+    ${card.tiers.length ? bar(s.now, s.nextMin ?? 1, true) : ''}
     <p class="mute">${performanceText(s)}</p>
     <p class="mute">${applied}${Number.isFinite(s.totalCap) && s.tier >= 0 ? `<br>카드 전체 한도 ${won(s.totalCap)} 중 ${won(s.totalUsed)} 받음` : ''}</p>
     ${annualPanel(s)}
@@ -333,9 +333,10 @@ function renderSms(text) {
 function showTxs(id) {
   const s = statuses().find((x) => x.card.id === id);
   openSheet(`<h2>${esc(s.card.name)} 이번 달 내역</h2>
-    <p class="mute">체크한 결제만 실적에 들어가요. 카드사 앱과 다르면 직접 바꾸세요.</p>
+    <p class="mute">체크한 결제만 실적에 들어가요. 카드사 앱과 다르면 직접 바꾸세요. 초록색은 계산된 혜택이에요.</p>
     ${s.txs.length ? s.txs.toReversed().map((t) => `<label class="check"><input type="checkbox" data-tx="${esc(txKey(t))}" ${countsForPerformance(s.card, t, state.overrides) ? 'checked' : ''}>
-      <span>${esc(t.name)}<small>${md(t.date)} · ${won(t.amount)} · ${t.manual ? '직접 기록' : esc(t.cat)}</small></span></label>
+      <span>${esc(t.name)}<small>${md(t.date)} · ${won(t.amount)} · ${t.manual ? '직접 기록' : esc(t.cat)}</small>
+      ${(s.gainsByTx.get(t) || []).map((g) => `<small class="gain">${esc(g.name)} ${won(g.got)}</small>`).join('')}</span></label>
       ${t.manual ? `<button class="link danger" data-act="drop-tx" data-tx-id="${esc(t.id)}" data-id="${esc(id)}">이 기록 지우기</button>` : ''}`).join('') : '<p>이번 달 결제가 없어요.</p>'}
     <div class="actions"><button data-act="close">닫기</button></div>`);
 }

@@ -54,6 +54,7 @@ button:disabled { opacity: .5; }
 
 label { display: block; font-size: 14px; font-weight: 600; margin: 12px 0; }
 label small { display: block; font-weight: 400; color: var(--mute); }
+label small.gain { color: var(--accent); }
 input, select, textarea {
   display: block; width: 100%; min-height: 44px; margin-top: 4px; padding: 9px 12px; font: inherit; font-size: 16px;
   font-weight: 400; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px;

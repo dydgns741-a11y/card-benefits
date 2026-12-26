@@ -112,12 +112,13 @@ export function cardStatus(card, allTxs, month, overrides = {}) {
   const usable = (b) => tier >= 0 || b.noPerf;
 
   const usage = card.benefits.map((b) => ({ benefit: b, active: usable(b), cap: usable(b) ? capAt(b.caps, tier) : 0, used: 0, count: 0 }));
-  const s = { card, tier, usage, totalCap: capAt(card.totalCaps, tier), totalUsed: 0 };
+  const s = { card, tier, usage, totalCap: capAt(card.totalCaps, tier), totalUsed: 0, gainsByTx: new Map() };
   for (const t of txs) {
     if (t.amount <= 0) continue;
     for (const { u, got } of gainsFor(s, txText(t), t.amount).items) {
       if (!got) continue;
       u.used += got; u.count++;
+      s.gainsByTx.set(t, [...(s.gainsByTx.get(t) || []), { name: u.benefit.name, got }]);
       if (!u.benefit.outside) s.totalUsed += got;
     }
   }
