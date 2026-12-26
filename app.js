@@ -128,10 +128,19 @@ const unregistered = () => {
   return [...count].sort((a, b) => b[1] - a[1]);
 };
 
+/** 아직 등록하지 않은 결제수단과 이름이 맞는, 추가하지 않은 목록 카드. */
+const suggested = () => {
+  const have = new Set(state.cards.map((c) => c.catalog)), methods = unregistered().map(([m]) => m);
+  return new Set(CATALOG.filter((c) => !have.has(c.key) && methods.some((m) => matchesAlias(c, m))).map((c) => c.key));
+};
+
 const unregisteredPanel = () => {
   const list = unregistered();
-  return list.length ? `<h2>아직 등록하지 않은 결제수단</h2><ul class="list panel">${list.map(([m, n]) => `
-    <li class="row"><span>${esc(m)}<br><span class="mute">${n}건</span></span><button data-act="new-card" data-method="${esc(m)}">카드 등록</button></li>`).join('')}</ul>` : '';
+  const known = suggested().size;
+  return list.length ? `<h2>아직 등록하지 않은 결제수단</h2>
+    ${known ? `<div class="panel"><p>이 중 <b>${known}장</b>은 혜택 조건이 준비돼 있어요. 직접 입력하지 않아도 돼요.</p>
+      <button class="main" data-act="catalog">조건 자동으로 채우기</button></div>` : ''}<ul class="list panel">${list.map(([m, n]) => `
+    <li class="row"><span>${esc(m)}<br><span class="mute">${n}건</span></span><button data-act="link-method" data-method="${esc(m)}">카드 등록</button></li>`).join('')}</ul>` : '';
 };
 
 const views = {
@@ -278,13 +287,23 @@ function editEvent(e = {}) {
 
 function openCatalog() {
   if (state.demo) return toast('예시를 먼저 지워 주세요.');
-  const have = new Set(state.cards.map((c) => c.catalog));
+  const have = new Set(state.cards.map((c) => c.catalog)), pre = suggested();
   openSheet(`<form data-form="catalog"><h2>내 카드 고르기</h2>
-    <p class="mute">2026년 12월 26일에 확인한 조건이에요. 추가한 뒤에 고칠 수 있어요.</p>
-    ${CATALOG.map((c) => `<label class="check"><input type="checkbox" name="key" value="${c.key}" ${have.has(c.key) ? 'disabled' : ''}>
+    <p class="mute">2026년 12월 26일에 확인한 조건이에요. 추가한 뒤에 고칠 수 있어요.${pre.size ? ' 올린 내역에 있는 카드는 미리 체크해 뒀어요.' : ''}</p>
+    ${CATALOG.map((c) => `<label class="check"><input type="checkbox" name="key" value="${c.key}" ${have.has(c.key) ? 'disabled' : pre.has(c.key) ? 'checked' : ''}>
       <span>${esc(c.name)}<small>${have.has(c.key) ? '이미 추가했어요' : c.fee ? `연회비 ${won(c.fee)}` : '연회비 없음'}</small></span></label>
-      ${have.has(c.key) ? '' : `<label data-issued hidden>발급월 <small>모르면 비워 두세요.</small><input type="month" name="issued-${c.key}" placeholder="2026-11"></label>`}`).join('')}
+      ${have.has(c.key) ? '' : `<label data-issued ${pre.has(c.key) ? '' : 'hidden'}>발급월 <small>모르면 비워 두세요.</small><input type="month" name="issued-${c.key}" placeholder="2026-11"></label>`}`).join('')}
     <div class="actions"><button class="main">추가</button><button type="button" data-act="close">취소</button></div></form>`);
+}
+
+function openLink(method) {
+  const have = new Set(state.cards.map((c) => c.catalog));
+  const option = (value, name, hint) => `<label class="check"><input type="radio" name="to" value="${esc(value)}" required><span>${esc(name)}<small>${hint}</small></span></label>`;
+  openSheet(`<form data-form="link" data-method="${esc(method)}"><h2>어떤 카드인가요?</h2><p>${esc(method)}</p>
+    ${state.cards.map((c) => option(`card:${c.id}`, c.name, '이미 추가한 카드에 연결')).join('')}
+    ${CATALOG.filter((c) => !have.has(c.key)).map((c) => option(`catalog:${c.key}`, c.name, '혜택 조건을 자동으로 채워요')).join('')}
+    ${option('new', '목록에 없는 카드', '조건을 직접 입력해요')}
+    <div class="actions"><button class="main">다음</button><button type="button" data-act="close">취소</button></div></form>`);
 }
 
 /** 뱅크샐러드의 결제수단 이름이 카드 이름과 맞으면 자동으로 연결한다. */
@@ -365,6 +384,19 @@ function readCard(form) {
   };
 }
 
+const blankCard = (method) => ({ name: method || '', methods: method ? [method] : [], tiers: [], totalCaps: [], exclude: words(DEFAULT_EXCLUDE), benefits: [] });
+
+function addFromCatalog(keys, issuedOf, method) {
+  const picked = CATALOG.filter((c) => keys.includes(c.key));
+  const added = picked.map(({ key, events, ...c }) => ({
+    ...structuredClone(c), id: newId(), catalog: key, methods: method ? [method] : [], graceUntil: '', issued: issuedOf(key), feeMonth: null,
+    benefits: c.benefits.map((b) => ({ ...structuredClone(b), id: newId() })),
+  }));
+  const events = picked.flatMap((c) => c.events || []).filter((e) => !state.events.some((x) => x.title === e.title));
+  const cards = linkMethods([...state.cards, ...added], unregistered().map(([m]) => m).filter((m) => m !== method));
+  return save({ cards, events: [...state.events, ...events.map((e) => ({ ...e, id: newId() }))] });
+}
+
 const upsert = (arr, item) => (arr.some((x) => x.id === item.id) ? arr.map((x) => (x.id === item.id ? item : x)) : [...arr, item]);
 
 async function shareFile(name, type, text) {
@@ -396,6 +428,7 @@ const forms = {
       render();
       scrollTo(0, 0);
       toast(`결제 ${txs.length.toLocaleString()}건을 읽었어요.${foreign ? ` 외화 ${foreign}건은 뺐어요.` : ''}`);
+      if (suggested().size) openCatalog();
     } catch (e) {
       toast(e.message);
       if (e instanceof PasswordError) form.password.focus();
@@ -407,16 +440,18 @@ const forms = {
   catalog(form) {
     const f = new FormData(form), keys = f.getAll('key');
     if (!keys.length) return toast('추가할 카드를 골라 주세요.');
-    const picked = CATALOG.filter((c) => keys.includes(c.key));
-    const added = picked.map(({ key, events, ...c }) => ({
-      ...structuredClone(c), id: newId(), catalog: key, methods: [], graceUntil: '', issued: monthOf(f.get(`issued-${key}`)), feeMonth: null,
-      benefits: c.benefits.map((b) => ({ ...structuredClone(b), id: newId() })),
-    }));
-    const events = picked.flatMap((c) => c.events || []).filter((e) => !state.events.some((x) => x.title === e.title));
-    const cards = linkMethods([...state.cards, ...added], unregistered().map(([m]) => m));
-    if (!save({ cards, events: [...state.events, ...events.map((e) => ({ ...e, id: newId() }))] })) return;
-    sheet.close();
-    toast(`카드 ${added.length}장을 추가했어요.`);
+    if (addFromCatalog(keys, (key) => monthOf(f.get(`issued-${key}`)))) {
+      sheet.close();
+      toast(`카드 ${keys.length}장을 추가했어요.`);
+    }
+  },
+  link(form) {
+    const { method } = form.dataset, to = form.to.value;
+    if (to === 'new') return editCard(blankCard(method));
+    const [kind, id] = to.split(':');
+    const ok = kind === 'catalog' ? addFromCatalog([id], () => '', method)
+      : save({ cards: state.cards.map((c) => (c.id === id ? { ...c, methods: [...c.methods, method] } : c)) });
+    if (ok) { sheet.close(); toast('카드를 연결했어요.'); }
   },
   card(form) {
     try {
@@ -473,7 +508,8 @@ const acts = {
   },
   'drop-tx': (b) => { if (save({ txs: state.txs.filter((t) => t.id !== b.dataset.txId) })) showTxs(b.dataset.id); },
   'edit-card': (b) => editCard(state.cards.find((c) => c.id === b.dataset.id)),
-  'new-card': (b) => editCard({ name: b.dataset.method || '', methods: b.dataset.method ? [b.dataset.method] : [], tiers: [], totalCaps: [], exclude: words(DEFAULT_EXCLUDE), benefits: [] }),
+  'new-card': (b) => editCard(blankCard(b.dataset.method)),
+  'link-method': (b) => openLink(b.dataset.method),
   'add-benefit': () => $('#benefits').insertAdjacentHTML('beforeend', benefitFields()),
   'drop-benefit': (b) => b.closest('fieldset').remove(),
   'delete-card': (b) => {

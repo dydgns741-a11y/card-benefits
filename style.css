@@ -58,6 +58,7 @@ input, select, textarea {
   display: block; width: 100%; min-height: 44px; margin-top: 4px; padding: 9px 12px; font: inherit; font-size: 16px;
   font-weight: 400; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
 }
+input[type="month"], input[type="date"] { -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; }
 label.check { display: flex; align-items: center; gap: 10px; font-weight: 400; font-size: 15px; }
 label.check input { width: 20px; min-height: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--accent); }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
