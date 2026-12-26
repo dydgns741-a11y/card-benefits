@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<!-- 다른 서버로는 어떤 데이터도 보낼 수 없게 막는다 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<!-- 정해 둔 곳에서 카드 이미지만 받는다. 그 밖의 서버와는 통신할 수 없다 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; img-src 'self' data: https://static.toss.im/assets/credit-card/ https://www.hyundaicard.com/img/com/card/ https://www.shinhancard.com/pconts/images/contents/card/ https://d1c5n4ri2guedi.cloudfront.net/card/; style-src 'self' 'unsafe-inline'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>카드 혜택</title>

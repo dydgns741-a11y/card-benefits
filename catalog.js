@@ -11,8 +11,11 @@ const COMMON = ['상품권', '기프트카드', '선불카드', '관리비', '�
 /** 처음에 잘못 넣은 제외 항목. 사용자가 손대지 않은 카드에서만 지운다. 테슬라는 내역에 영문으로 찍혀서 함께 넣는다. */
 const SAMSUNG_TOLLS = ['하이패스', '통행료', '도로공사'];
 export function fixOldCard(card) {
-  if (card.catalog !== 'samsung-id-ev') return card;
   const now = CATALOG.find((c) => c.key === card.catalog);
+  if (card.catalog === 'hyundai-zero-ed2-point' && card.benefits.length === 2 && !card.benefits.some((b) => b.keywords.includes('식사'))) {
+    return { ...card, benefits: now.benefits.map((b, i) => ({ ...structuredClone(b), id: `${card.id}-${i}` })), note: now.note };
+  }
+  if (card.catalog !== 'samsung-id-ev') return card;
   const untouched = [...COMMON, ...SAMSUNG_TOLLS, '대중교통', '지하철', '버스', '택시', '납입금'].join() === card.exclude.join();
   const benefits = card.benefits.map((b) => (b.keywords.includes('테슬라') && !b.keywords.includes('Tesla') ? { ...b, keywords: [...b.keywords, 'Tesla'] } : b));
   return { ...card, benefits, ...(untouched && { exclude: [...now.exclude], note: now.note }) };
@@ -21,7 +24,8 @@ export function fixOldCard(card) {
 export const CATALOG = [
   {
     key: 'woori-all-infinite', name: 'ALL 우리카드 Infinite', aliases: ['ALL우리카드'],
-    art: { bg: 'linear-gradient(135deg,#14213f,#2f4678)', fg: '#e9d9ae', label: 'ALL' },
+    art: { bg: 'linear-gradient(135deg,#14213f,#2f4678)', fg: '#e9d9ae', label: 'ALL',
+      img: 'https://static.toss.im/assets/credit-card/25082002.png' },
     tiers: [500000], totalCaps: [], fee: 500000, graceMonths: 1,
     annual: [{ min: 10000000, reward: '다음 해 14,000포인트' }, { min: 20000000, reward: '보너스 5,000포인트' }],
     exclude: [...COMMON, '보육료', '유치원', '교통카드', '고속버스'],
@@ -38,7 +42,8 @@ export const CATALOG = [
   },
   {
     key: 'samsung-id-ev', name: '삼성 iD EV 카드', aliases: ['iDEV', '후불하이패스'],
-    art: { bg: 'linear-gradient(135deg,#1c6fd0,#38c1b4)', fg: '#ffffff', label: 'iD EV' },
+    art: { bg: 'linear-gradient(135deg,#1c6fd0,#38c1b4)', fg: '#ffffff', label: 'iD EV',
+      img: 'https://static.toss.im/assets/credit-card/1797.png' },
     tiers: [300000, 600000], totalCaps: [], fee: 15000, graceMonths: 1,
     exclude: [...COMMON, '대중교통', '지하철', '버스', '택시', '납입금'],
     benefits: [
@@ -56,7 +61,8 @@ export const CATALOG = [
   },
   {
     key: 'kb-coupang-wow', name: '쿠팡 와우카드', aliases: ['와우카드'],
-    art: { bg: 'linear-gradient(135deg,#b3262b,#5b1a4b)', fg: '#ffffff', label: 'WOW' },
+    art: { bg: 'linear-gradient(135deg,#b3262b,#5b1a4b)', fg: '#ffffff', label: 'WOW',
+      img: 'https://d1c5n4ri2guedi.cloudfront.net/card/2609/card_img/51053/2609card_5.png' },
     tiers: [], totalCaps: [], fee: 20000, exclude: COMMON,
     benefits: [
       { name: '쿠팡·쿠팡이츠·쿠팡플레이 3.5%', type: 'rate', value: 3.5, caps: [35000], keywords: ['쿠팡'] },
@@ -73,7 +79,8 @@ export const CATALOG = [
   },
   {
     key: 'shinhan-narasarang-2026', name: '신한 나라사랑 체크', aliases: ['나라사랑'],
-    art: { bg: 'linear-gradient(135deg,#4d5f3a,#8a9a62)', fg: '#ffffff', label: '나라사랑' },
+    art: { bg: 'linear-gradient(135deg,#4d5f3a,#8a9a62)', fg: '#ffffff', label: '나라사랑',
+      img: 'https://www.shinhancard.com/pconts/images/contents/card/narasarang_front.png' },
     tiers: [100000, 200000, 500000, 700000, 1000000], totalCaps: [5000, 20000, 30000, 40000, 50000], fee: 0, graceMonths: 1,
     exclude: [...COMMON, '수신료', '납입금'],
     benefits: [
@@ -99,13 +106,15 @@ export const CATALOG = [
   },
   {
     key: 'hyundai-zero-ed2-point', name: '현대카드ZERO Edition2(포인트형)', aliases: ['ZERO Edition2(포인트형', 'ZERO MOBILE Edition2(포인트형'],
-    art: { bg: 'linear-gradient(135deg,#f4f4f2,#c9cbc9)', fg: '#2b2d2c', label: 'ZERO' },
+    art: { bg: 'linear-gradient(135deg,#f4f4f2,#c9cbc9)', fg: '#2b2d2c', label: 'ZERO',
+      img: 'https://www.hyundaicard.com/img/com/card/card_ZROE2_h.png' },
     tiers: [], totalCaps: [], fee: 10000,
     exclude: [...COMMON, '관세', '상하수도', '납입금', '통행료', '도로공사', '하이패스', '고속버스'],
     benefits: [
+      { name: '그 외 마트 1% M포인트', type: 'rate', value: 0.67, keywords: ['코스트코', '트레이더스', '컬리', '하나로마트', '농협', '에브리데이', '익스프레스', '롯데슈퍼'] },
       { name: '생활 필수 2.5% M포인트', type: 'rate', value: 1.67,
         keywords: ['삼성페이', '네이버페이', '카카오페이', '스마일페이', 'Apple Pay', '애플페이', 'SSG페이', '쿠페이', '쿠팡', '11pay', '이마트', '홈플러스', '롯데마트',
-          'CU', '씨유', 'GS25', '지에스25', '세븐일레븐', '한식', '중식', '일식', '양식', '아시아음식', '뷔페', '고기', '치킨', '피자', '패스트푸드', '음식점',
+          'CU', '씨유', 'GS25', '지에스25', '세븐일레븐', '식사', '한식', '중식', '일식', '양식', '아시아음식', '뷔페', '고기', '치킨', '피자', '패스트푸드', '음식점',
           '스타벅스', '폴바셋', '투썸', '커피빈', '이디야', '시내버스', '지하철', '택시', '대중교통'] },
       { name: '모든 가맹점 1% M포인트', type: 'rate', value: 0.67, keywords: ['*'] },
     ],
@@ -118,7 +127,8 @@ GS칼텍스 주유는 리터당 60 M포인트인데, 내역에 주유량이 없�
   },
   {
     key: 'lotte-loca-split', name: 'LOCA 나누기 카드', aliases: ['LOCA나누기'],
-    art: { bg: 'linear-gradient(135deg,#2a2a2e,#6b6b74)', fg: '#ffffff', label: 'LOCA' },
+    art: { bg: 'linear-gradient(135deg,#2a2a2e,#6b6b74)', fg: '#ffffff', label: 'LOCA',
+      img: 'https://static.toss.im/assets/credit-card/1475.png' },
     tiers: [], totalCaps: [], fee: 20000, exclude: COMMON, benefits: [],
     note: `할인이나 적립은 없고, 일시불을 이자 없이 나눠 내는 카드예요. 3만원 이상은 3개월, 30만원 이상은 3개월이나 6개월로 나눌 수 있어요.
 결제일 2영업일 전까지 롯데카드 앱에서 신청해야 해요. 신청하지 않으면 그대로 일시불이에요.

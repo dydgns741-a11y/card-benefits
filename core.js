@@ -8,7 +8,9 @@ const hits = (list, text) => list.some((w) => {
   return /^[a-z]{1,3}$/.test(k) ? new RegExp(`(?<![a-z])${k}(?![a-z])`).test(text) : text.includes(k);
 });
 export const matchesAlias = (card, method) => hits(card.aliases || [], norm(method));
-const txText = (t) => norm(`${t.name}|${t.cat}|${t.sub}`);
+/** 카드사가 해외 가맹점을 "SHENZHEN CN"처럼 나라 코드로 끝나게 적는 것을 이용한다. */
+const abroad = (name) => !/[가-힣]/.test(name) && /\s(?!KR$)[A-Z]{2}$/.test(String(name).trim());
+const txText = (t) => norm(`${t.name}|${t.cat}|${t.sub}${abroad(t.name) ? '|해외' : ''}`);
 
 export const txKey = (t) => [t.date, t.time, t.name, t.amount, t.method].join('|');
 

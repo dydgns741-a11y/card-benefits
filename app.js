@@ -66,14 +66,22 @@ const bar = (v, max, goal) => {
   return `<div class="bar ${pct >= 100 && !goal ? 'full' : ''}"><i style="width:${pct}%"></i></div>`;
 };
 
-/** 카드 그림. 직접 넣은 이미지가 있으면 그것을, 없으면 색과 이름으로 그린다. */
+/** 카드 그림. 직접 넣은 이미지, 공개된 카드 이미지, 색과 이름으로 그린 그림 순서로 쓴다. */
 function artOf(c) {
-  if (c.image) return `<img class="art" src="${esc(c.image)}" alt="">`;
   const a = CATALOG.find((x) => x.key === (c.catalog ?? c.key))?.art ?? {
     bg: `hsl(${[...c.name].reduce((n, ch) => (n * 31 + ch.codePointAt(0)) % 360, 7)} 35% 38%)`, fg: '#ffffff', label: c.name.slice(0, 4),
   };
-  return `<span class="art" aria-hidden="true" style="background:${a.bg};color:${a.fg}">${esc(a.label)}</span>`;
+  const src = c.image || (deadImages.has(a.img) ? '' : a.img);
+  return `<span class="art">${src ? `<img src="${esc(src)}" alt="" referrerpolicy="no-referrer">` : ''}<span class="drawn" aria-hidden="true" ${src ? 'hidden' : ''} style="background:${a.bg};color:${a.fg}">${esc(a.label)}</span></span>`;
 }
+const deadImages = new Set();
+// 오프라인이거나 주소가 바뀌어 이미지를 못 받으면 그린 그림으로 바꾼다.
+document.addEventListener('error', (e) => {
+  if (!e.target.matches?.('.art img')) return;
+  deadImages.add(e.target.getAttribute('src'));
+  e.target.nextElementSibling.hidden = false;
+  e.target.remove();
+}, true);
 
 /** 저장 공간을 아끼려고 작게 줄인다. 원본은 저장하지 않는다. */
 async function shrinkImage(file) {
@@ -290,14 +298,14 @@ const benefitFields = (b = {}) => `<fieldset data-benefit data-id="${esc(b.id ||
   <label class="check"><input type="checkbox" name="outside" ${b.outside ? 'checked' : ''}>카드 전체 월 한도와 별개예요</label>
   <button type="button" class="danger" data-act="drop-benefit">이 혜택 빼기</button></fieldset>`;
 
-const imagePreview = (src) => `<img class="art" src="${esc(src)}" alt="넣은 카드 이미지"><button type="button" class="danger" data-act="drop-image">이미지 빼기</button>`;
+const imagePreview = (src) => `<span class="art"><img src="${esc(src)}" alt="넣은 카드 이미지"></span><button type="button" class="danger" data-act="drop-image">이미지 빼기</button>`;
 
 function editCard(card) {
   const methods = [...new Set([...card.methods, ...unregistered().map(([m]) => m)])];
   openSheet(`<form data-form="card" data-id="${esc(card.id || '')}">
     <h2>${card.id ? '카드 수정' : '카드 등록'}</h2>
     <label>카드 이름<input name="name" value="${esc(card.name)}" required></label>
-    <label>카드 이미지<small>카드사 앱이나 홈페이지에서 저장한 그림을 넣어요. 이 기기에만 저장돼요. 카드번호가 보이는 사진은 쓰지 마세요.</small><input type="file" data-image accept="image/*"></label>
+    <label>카드 이미지<small>기본 이미지가 다르면 직접 넣어요. 이 기기에만 저장돼요. 카드번호가 보이는 사진은 쓰지 마세요.</small><input type="file" data-image accept="image/*"></label>
     <input type="hidden" name="image" value="${esc(card.image)}">
     <div class="actions" data-preview>${card.image ? imagePreview(card.image) : ''}</div>
     ${methods.length ? `<fieldset><legend>뱅크샐러드 결제수단</legend>${methods.map((m) => `<label class="check"><input type="checkbox" name="method" value="${esc(m)}" ${card.methods.includes(m) ? 'checked' : ''}>${esc(m)}</label>`).join('')}</fieldset>` : ''}

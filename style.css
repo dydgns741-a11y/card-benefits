@@ -36,12 +36,14 @@ summary { min-height: 44px; padding: 10px 0; color: var(--accent); font-size: 14
 .head { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
 .head > div { min-width: 0; }
 .who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.row:has(> .who) { align-items: center; }
 .who .big { font-size: 17px; }
-.art { flex: none; width: 52px; height: 33px; border-radius: 5px; font-size: 10px; font-weight: 700; line-height: 1.1; box-shadow: inset 0 0 0 1px rgb(128 128 128 / .35); }
-span.art { display: flex; align-items: flex-end; padding: 4px 5px; white-space: nowrap; overflow: hidden; }
-img.art { width: auto; max-width: 52px; object-fit: contain; }
-.head .art { width: 84px; height: 53px; border-radius: 7px; font-size: 14px; padding: 7px 8px; }
-.head img.art, [data-preview] img.art { width: auto; max-width: 100px; height: 64px; padding: 0; }
+.art { flex: none; width: 40px; display: flex; justify-content: center; align-items: center; }
+.art img { display: block; max-width: 100%; max-height: 58px; border-radius: 4px; box-shadow: 0 0 0 1px rgb(128 128 128 / .3); }
+.drawn { width: 100%; aspect-ratio: 1.586; border-radius: 4px; display: flex; align-items: flex-end; padding: 3px; font-size: 9px; font-weight: 700; line-height: 1; white-space: nowrap; overflow: hidden; }
+.head .art, [data-preview] .art { width: 64px; }
+.head .art img, [data-preview] .art img { max-height: 96px; border-radius: 6px; }
+.head .drawn { font-size: 12px; padding: 6px; border-radius: 6px; }
 .bar { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; margin: 6px 0; }
 .bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
 .bar.full i { background: var(--mute); }
