@@ -40,6 +40,10 @@ export function netCancellations(txs) {
     if (t.amount < 0) {
       const i = out.findLastIndex((o) => o.amount === -t.amount && o.name === t.name);
       if (i >= 0) { out.splice(i, 1); continue; }
+    } else {
+      // 택시 선승인처럼 같은 날 취소가 파일에 먼저 적힌 경우
+      const i = out.findIndex((o) => o.amount < 0 && o.amount === -t.amount && o.name === t.name && o.date === t.date);
+      if (i >= 0) { out.splice(i, 1); continue; }
     }
     out.push(t);
   }

@@ -335,7 +335,13 @@ function showTxs(id) {
   const s = statuses().find((x) => x.card.id === id);
   const counts = (t) => countsForPerformance(s.card, t, state.overrides);
   const out = s.txs.filter((t) => !counts(t));
+  const byMethod = new Map(s.card.methods.map((m) => [m, 0]));
+  for (const t of s.txs) {
+    const m = t.method || '직접 기록';
+    byMethod.set(m, (byMethod.get(m) ?? 0) + t.amount);
+  }
   openSheet(`<h2>${esc(s.card.name)} 이번 달 내역</h2>
+    <p class="mute">연결된 결제수단: ${[...byMethod].map(([m, n]) => `${esc(m)} ${won(n)}`).join(' / ') || '없음'}</p>
     ${out.length ? `<p><b>실적에서 뺀 결제 ${out.length}건, ${won(out.reduce((n, t) => n + t.amount, 0))}</b>을 맨 위에 모았어요.</p>` : ''}
     <p class="mute">체크한 결제만 실적에 들어가요. 카드사 앱과 다르면 직접 바꾸세요. 초록색은 계산된 혜택이에요.</p>
     ${s.txs.length ? [...out.toReversed(), ...s.txs.filter(counts).toReversed()].map((t) => `<label class="check"><input type="checkbox" data-tx="${esc(txKey(t))}" ${counts(t) ? 'checked' : ''}>
