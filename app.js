@@ -62,7 +62,18 @@ const withCatalog = (c, month) => {
   return afterPromo({ ...c, annual: product?.annual, graceMonths: product?.graceMonths, promo: product?.promo }, product, month);
 };
 const thisMonth = () => today().slice(0, 7);
-const statuses = (month = thisMonth()) => state.cards.map((c) => cardStatus(withCatalog(c, month), state.txs, month, state.overrides));
+/** 전달 실적을 끝까지 모르면 채울 방법을 돌려준다: 파일을 다시 올리거나(file) 카드사 앱 금액을 넣는다(report). */
+function prevGap({ card, tier, free }, month) {
+  if (free || tier === card.tiers.length - 1) return '';
+  const start = `${month}-01`;
+  if (card.reported?.[shiftMonth(month, -1)]?.at >= start) return '';
+  if (!state.txs.some((t) => !t.manual && belongsTo(card, t))) return 'report';
+  return state.importedAt >= start ? '' : 'file';
+}
+const statuses = (month = thisMonth()) => state.cards.map((c) => {
+  const s = cardStatus(withCatalog(c, month), state.txs, month, state.overrides);
+  return { ...s, gap: prevGap(s, month) };
+});
 const monthName = (m) => `${m.slice(0, 4) === today().slice(0, 4) ? '' : `${m.slice(0, 4)}년 `}${+m.slice(5)}월`;
 const bar = (v, max, goal) => {
   const pct = max > 0 ? Math.max(0, Math.min(100, (v / max) * 100)) : 0;
@@ -158,10 +169,11 @@ function freshness(card) {
 function cardPanel(s) {
   const { card } = s, m = pastMonth || thisMonth(), when = pastMonth ? monthName(m) : '이번 달', before = pastMonth ? '전달' : '지난달';
   const typed = card.reported?.[m];
-  const applied = s.tier < 0 ? `<span class="warn">${before} 실적이 부족해서 ${s.usage.some((u) => u.active) ? `실적 조건이 있는 혜택은 ${when}에 받을 수 없어요` : `${when} 혜택이 없어요`}</span>`
+  const applied = s.tier < 0 && s.gap ? `<span class="warn">${s.gap === 'file' ? `${before} 내역이 덜 들어왔어요. 뱅크샐러드 파일을 다시 올려 주세요.` : `${before} 실적을 알 수 없어요. 카드사 앱의 금액을 실적 맞추기에 넣어 주세요.`} 지금은 ${won(s.prev)}으로 계산돼요.</span>`
+    : s.tier < 0 ? `<span class="warn">${before} 실적이 부족해서 ${s.usage.some((u) => u.active) ? `실적 조건이 있는 혜택은 ${when}에 받을 수 없어요` : `${when} 혜택이 없어요`}</span>`
     : !card.tiers.length ? `${when} 혜택 적용`
     : s.free && s.prev < card.tiers[0] ? '실적 조건 없이 혜택 적용'
-    : `${before} ${won(s.prev)} 사용, ${won(card.tiers[s.tier])} 구간 적용`;
+    : `${before} ${won(s.prev)} 사용, ${won(card.tiers[s.tier])} 구간 적용${s.gap ? '. 내역이 덜 들어와서 더 높을 수 있어요' : ''}`;
   return `<section class="panel">
     <div class="head">${artOf(card)}<div><h3>${esc(card.name)}</h3><span class="big num">${won(s.now)}</span></div></div>
     ${card.tiers.length ? bar(s.now, s.nextMin ?? 1, true) : ''}
@@ -191,8 +203,8 @@ function todos(list, soon) {
     const { card } = s;
     if (card.tiers.length && s.nextTier < 0) {
       const known = card.reported?.[now.slice(0, 7)] || state.txs.some((t) => belongsTo(card, t));
-      if (!known) out.push({ text: `<b>${esc(card.name)}</b> 실적을 알 수 없어요. 카드사 앱의 금액을 넣어 주세요.`, act: `<button class="link" data-act="report" data-id="${esc(card.id)}">넣기</button>` });
-      else if (left <= 10) out.push({ text: `<b>${esc(card.name)}</b> ${won(s.toNext)} 더 쓰면 다음 달 혜택을 받아요.`, act: `<b class="warn">${until}</b>` });
+      if (!known && left <= 10) out.push({ text: `<b>${esc(card.name)}</b> 실적을 알 수 없어요. 카드사 앱의 금액을 넣어 주세요.`, act: `<button class="link" data-act="report" data-id="${esc(card.id)}">넣기</button>` });
+      else if (known && left <= 10) out.push({ text: `<b>${esc(card.name)}</b> ${won(s.toNext)} 더 쓰면 다음 달 혜택을 받아요.`, act: `<b class="warn">${until}</b>` });
     }
     if (card.promoEnded && shiftMonth(card.promoEnded, 1) === now.slice(0, 7)) out.push({ text: `<b>${esc(card.name)}</b> 프로모션이 끝났어요. 연장됐는지 확인해 주세요.`, act: '' });
     for (const u of s.usage) {
@@ -202,7 +214,8 @@ function todos(list, soon) {
     }
   }
   const age = state.importedAt ? Math.round((Date.parse(now) - Date.parse(state.importedAt)) / 864e5) : 0;
-  if (age >= 14) out.push({ text: `뱅크샐러드 파일을 올린 지 ${age}일 됐어요.`, act: '' });
+  if (list.some((s) => s.gap === 'file')) out.push({ text: '지난달 내역이 덜 들어왔어요. 뱅크샐러드 파일을 다시 올려 주세요.', act: '' });
+  else if (age >= 14) out.push({ text: `뱅크샐러드 파일을 올린 지 ${age}일 됐어요.`, act: '' });
   for (const x of soon) out.push({ text: esc(x.title), act: `<b>${dday(x.days)}</b>` });
   return out.length ? `<h2>챙길 것</h2><ul class="list panel">${out.map((x) => `<li class="row"><span>${x.text}</span>${x.act}</li>`).join('')}</ul>` : '';
 }
@@ -218,7 +231,11 @@ function yearly() {
     for (const s of current) sums.set(s.card.id, (sums.get(s.card.id) || 0) + s.gained);
   }
   return { from, end, rows: current.map(({ card, annual }) => {
-    const gained = sums.get(card.id), rewards = annual?.done ?? [], fee = card.fee || 0, extra = card.extra || 0;
+    // 새 연간 기간에 아직 채운 것이 없으면 지난 기간에 채운 보상을 보여준다.
+    const before = annual && !annual.done.length ? shiftMonth(annual.from, -1) : '';
+    const old = before ? cardStatus(withCatalog(card, before), state.txs, before, state.overrides).annual : null;
+    const rewards = old ? old.done.map((a) => ({ ...a, reward: `${a.reward.replace('다음 해 ', '')}, ${old.from.replace('-', '.')}~${old.to.replace('-', '.')}` })) : annual?.done ?? [];
+    const gained = sums.get(card.id), fee = card.fee || 0, extra = card.extra || 0;
     return { card, gained, rewards, fee, extra, net: gained + rewards.reduce((n, a) => n + (a.value || 0), 0) + extra - fee, seen: state.txs.some((t) => belongsTo(card, t)) };
   }) };
 }
@@ -665,7 +682,7 @@ const forms = {
       for (const [m, v] of new FormData(form)) {
         const amount = money(v, `${monthName(m)} 실적`);
         if (amount === null) delete reported[m];
-        else if (reported[m]?.amount !== amount) reported[m] = { amount, at };
+        else if (reported[m]?.amount !== amount || form.elements[m].dataset.touched) reported[m] = { amount, at };
       }
     } catch (e) {
       if (!(e instanceof InputError)) throw e;
@@ -726,7 +743,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
   if (b) acts[b.dataset.act](b);
 });
-sheet.addEventListener('input', (e) => { if (!e.target.dataset.tx && !['catalog', 'link'].includes(e.target.form?.dataset.form)) edited = true; });
+sheet.addEventListener('input', (e) => { e.target.dataset.touched = '1'; if (!e.target.dataset.tx && !['catalog', 'link'].includes(e.target.form?.dataset.form)) edited = true; });
 sheet.addEventListener('click', (e) => {
   const r = sheet.getBoundingClientRect();
   const outside = e.target === sheet && (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right);

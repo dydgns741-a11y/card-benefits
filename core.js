@@ -197,7 +197,7 @@ export function recommend(statuses, query, amount, txs) {
     const low = s.card.benefits.find((b) => covers(s.card, b, text) && amount < (b.minPay || 0));
     const why = [
       ...items.map((x) => (x.why ? `${x.u.benefit.name}: ${x.why}` : x.u.benefit.name)),
-      ...(locked ? [`${locked.benefit.name}: 지난달 실적이 부족해요`] : []),
+      ...(locked ? [`${locked.benefit.name}: ${s.gap ? '지난달 실적을 확인해야 알 수 있어요' : '지난달 실적이 부족해요'}`] : []),
       ...(!items.length && !locked && low ? [`${low.name}: 최소 결제금액 미만이에요`] : []),
     ].join(' + ') || '해당하는 혜택이 없어요';
     const counts = !hits(s.card.exclude, text) && !matching(s.card, text, amount).some((b) => b.noCount);
