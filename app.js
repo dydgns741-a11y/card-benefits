@@ -354,8 +354,11 @@ function renderResult() {
 
 /* ---------- 입력창 ---------- */
 
+let edited = false; // 적던 내용이 있으면 바깥을 눌러도 닫지 않는다
 function openSheet(html) {
-  sheet.innerHTML = html;
+  sheet.innerHTML = `<div class="sheet-top"><button type="button" data-act="close" aria-label="닫기">✕</button></div>${html}`;
+  $('.sheet-top', sheet).prepend($('h2', sheet)); // 제목과 닫기 버튼은 스크롤해도 위에 남는다
+  edited = false;
   if (!sheet.open) sheet.showModal();
   sheet.scrollTop = 0;
 }
@@ -496,6 +499,11 @@ function showTxs(id) {
 /* ---------- 저장 ---------- */
 
 class InputError extends Error {}
+function showError(form, message) {
+  const box = $('[data-error]', form);
+  box.textContent = message;
+  box.scrollIntoView({ block: 'center' });
+}
 const money = (s, label) => {
   const n = parseWon(s);
   if (Number.isNaN(n)) throw new InputError(`${label}: 금액을 읽지 못했어요. 300000이나 30만처럼 적어 주세요.`);
@@ -615,7 +623,7 @@ const forms = {
       if (save({ cards: upsert(state.cards, card) })) sheet.close();
     } catch (e) {
       if (!(e instanceof InputError)) throw e;
-      $('[data-error]', form).textContent = e.message;
+      showError(form, e.message);
     }
   },
   sms(form) {
@@ -647,7 +655,7 @@ const forms = {
       if (save({ cards })) openYearly();
     } catch (e) {
       if (!(e instanceof InputError)) throw e;
-      $('[data-error]', form).textContent = e.message;
+      showError(form, e.message);
     }
   },
   report(form) {
@@ -661,7 +669,7 @@ const forms = {
       }
     } catch (e) {
       if (!(e instanceof InputError)) throw e;
-      $('[data-error]', form).textContent = e.message;
+      showError(form, e.message);
       return;
     }
     if (save({ cards: upsert(state.cards, { ...card, reported }) })) sheet.close();
@@ -717,6 +725,12 @@ const acts = {
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
   if (b) acts[b.dataset.act](b);
+});
+sheet.addEventListener('input', (e) => { if (!e.target.dataset.tx && !['catalog', 'link'].includes(e.target.form?.dataset.form)) edited = true; });
+sheet.addEventListener('click', (e) => {
+  const r = sheet.getBoundingClientRect();
+  const outside = e.target === sheet && (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right);
+  if (outside && !edited) sheet.close();
 });
 document.addEventListener('submit', (e) => {
   e.preventDefault();

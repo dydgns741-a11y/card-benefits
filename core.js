@@ -35,13 +35,16 @@ export function shiftMonth(month, n) {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-/** 취소 건은 같은 가맹점, 같은 금액의 앞선 결제와 짝지어 함께 지운다. 짝이 없으면 그대로 둔다. */
-export function netCancellations(txs) {
+const DAYS_60 = 60 * 864e5;
+const soonAfter = (paid, refund) => paid.date <= refund.date && Date.parse(refund.date) - Date.parse(paid.date) <= DAYS_60;
+
+/** 취소 건은 같은 가맹점, 같은 금액의 앞선 결제와 짝지어 함께 지운다. 이름이 다르게 찍히면 60일 안의 같은 금액과 짝짓는다. 짝이 없으면 그대로 둔다. */
+export function netCancellations(txs, pairs = []) {
   const out = [];
   for (const t of txs) {
     if (t.amount < 0) {
       const i = out.findLastIndex((o) => o.amount === -t.amount && o.name === t.name);
-      if (i >= 0) { out.splice(i, 1); continue; }
+      if (i >= 0) { pairs.push({ paid: out.splice(i, 1)[0], refund: t }); continue; }
     } else {
       // 택시 선승인처럼 같은 날 취소가 파일에 먼저 적힌 경우
       const i = out.findIndex((o) => o.amount < 0 && o.amount === -t.amount && o.name === t.name && o.date === t.date);
@@ -49,7 +52,27 @@ export function netCancellations(txs) {
     }
     out.push(t);
   }
+  for (const refund of out.filter((t) => t.amount < 0)) {
+    const paid = out.findLast((o) => o.amount === -refund.amount && soonAfter(o, refund));
+    if (!paid) continue;
+    out.splice(out.indexOf(paid), 1);
+    out.splice(out.indexOf(refund), 1);
+    pairs.push({ paid, refund });
+  }
   return out;
+}
+
+/** 일부만 환불된 결제: 이름이 이어지는 앞선 결제에서 환불액을 빼고 혜택을 계산한다. */
+function partialRefunds(txs) {
+  const back = new Map();
+  for (const refund of txs) {
+    if (refund.amount >= 0) continue;
+    const name = norm(refund.name);
+    const paid = txs.findLast((o) => o.amount - (back.get(o) || 0) > -refund.amount && soonAfter(o, refund)
+      && (name.includes(norm(o.name)) || norm(o.name).includes(name)));
+    if (paid) back.set(paid, (back.get(paid) || 0) - refund.amount);
+  }
+  return back;
 }
 
 /** "*"는 실적·적립 제외 항목이 아닌 모든 가맹점을 뜻한다. */
@@ -117,14 +140,18 @@ export function afterPromo(card, product, month) {
 }
 
 export function cardStatus(card, allTxs, month, overrides = {}) {
+  const pairs = [];
   const mine = netCancellations(allTxs
     .filter((t) => belongsTo(card, t))
-    .sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1)));
+    .sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1)), pairs);
+  const refunded = partialRefunds(mine);
   const inMonth = (m) => mine.filter((t) => t.date.startsWith(m));
-  // 카드사 앱에서 본 실적을 넣은 달은 그 금액에, 넣은 뒤의 결제만 더한다.
+  // 카드사 앱에서 본 실적을 넣은 달은 그 금액에, 넣은 뒤의 결제만 더하고 넣은 뒤의 취소는 뺀다.
   const spent = (m) => {
     const r = card.reported?.[m];
-    return inMonth(m).reduce((s, t) => s + (countsForPerformance(card, t, overrides) && !(r && t.date + t.time <= r.at) ? t.amount : 0), r?.amount ?? 0);
+    const undone = r ? pairs.reduce((n, { paid, refund }) => n + (paid.date.startsWith(m) && paid.date + paid.time <= r.at && refund.date + refund.time > r.at
+      && countsForPerformance(card, paid, overrides) ? paid.amount : 0), 0) : 0;
+    return inMonth(m).reduce((s, t) => s + (countsForPerformance(card, t, overrides) && !(r && t.date + t.time <= r.at) ? t.amount : 0), (r?.amount ?? 0) - undone);
   };
 
   const txs = inMonth(month);
@@ -139,7 +166,7 @@ export function cardStatus(card, allTxs, month, overrides = {}) {
   const s = { card, tier, usage, totalCap: capAt(card.totalCaps, tier), totalUsed: 0, gainsByTx: new Map() };
   for (const t of txs) {
     if (t.amount <= 0 || (t.transfer && !overrides[txKey(t)])) continue;
-    for (const { u, got } of gainsFor(s, txText(t), t.amount).items) {
+    for (const { u, got } of gainsFor(s, txText(t), t.amount - (refunded.get(t) || 0)).items) {
       if (!got) continue;
       u.used += got; u.count++;
       s.gainsByTx.set(t, [...(s.gainsByTx.get(t) || []), { name: u.benefit.name, got }]);
