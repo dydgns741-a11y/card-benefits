@@ -103,6 +103,19 @@ function annualProgress(card, mine, month, overrides) {
   return { from, to: shiftMonth(from, 11), spent, next: card.annual.find((a) => spent < a.min) ?? null, done: card.annual.filter((a) => spent >= a.min) };
 }
 
+/** 프로모션이 끝난 달부터 기본 혜택으로 바꾼다. 사용자가 값을 고친 혜택은 건드리지 않는다. */
+export function afterPromo(card, product, month) {
+  const until = card.promoUntil || product?.promo?.until;
+  if (!product?.promo || month <= until) return card;
+  const terms = (b) => JSON.stringify([b.value, b.caps]);
+  const benefits = card.benefits.flatMap((b) => {
+    const next = product.promo.after[b.name], was = product.benefits.find((x) => x.name === b.name);
+    if (next === undefined || !was || terms(was) !== terms(b)) return [b];
+    return next ? [{ ...b, ...next }] : [];
+  });
+  return { ...card, benefits, promoEnded: until };
+}
+
 export function cardStatus(card, allTxs, month, overrides = {}) {
   const mine = netCancellations(allTxs
     .filter((t) => belongsTo(card, t))

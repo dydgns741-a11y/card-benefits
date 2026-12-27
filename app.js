@@ -1,6 +1,6 @@
 import { importFile, PasswordError } from './importer.js';
 import {
-  alreadyLogged, belongsTo, cardStatus, countsForPerformance, describePlace, matchesAlias, mergeImport, parseWon, parseWonList, recommend, shiftMonth, toIcs, txKey, upcoming, words,
+  afterPromo, alreadyLogged, belongsTo, cardStatus, countsForPerformance, describePlace, matchesAlias, mergeImport, parseWon, parseWonList, recommend, shiftMonth, toIcs, txKey, upcoming, words,
 } from './core.js';
 import { demoState } from './demo.js';
 import { parseSms } from './sms.js';
@@ -57,12 +57,12 @@ function toast(msg) {
 }
 
 // 연간 실적과 발급 초기 면제 기간은 카드 목록의 최신 정보를 쓴다.
-const withCatalog = (c) => {
-  const { annual, graceMonths } = CATALOG.find((x) => x.key === c.catalog) ?? {};
-  return { ...c, annual, graceMonths };
+const withCatalog = (c, month) => {
+  const product = CATALOG.find((x) => x.key === c.catalog);
+  return afterPromo({ ...c, annual: product?.annual, graceMonths: product?.graceMonths, promo: product?.promo }, product, month);
 };
 const thisMonth = () => today().slice(0, 7);
-const statuses = (month = thisMonth()) => state.cards.map((c) => cardStatus(withCatalog(c), state.txs, month, state.overrides));
+const statuses = (month = thisMonth()) => state.cards.map((c) => cardStatus(withCatalog(c, month), state.txs, month, state.overrides));
 const monthName = (m) => `${m.slice(0, 4) === today().slice(0, 4) ? '' : `${m.slice(0, 4)}년 `}${+m.slice(5)}월`;
 const bar = (v, max, goal) => {
   const pct = max > 0 ? Math.max(0, Math.min(100, (v / max) * 100)) : 0;
@@ -169,6 +169,7 @@ function cardPanel(s) {
     <p class="mute">${performanceText(s)}</p>
     ${freshness(card)}
     <p class="mute">${applied}${Number.isFinite(s.totalCap) && s.tier >= 0 ? `<br>카드 전체 한도 ${won(s.totalCap)} 중 ${won(s.totalUsed)} 받음` : ''}</p>
+    ${card.promo ? `<p class="${card.promoEnded ? 'warn' : 'mute'}">${card.promoEnded ? `프로모션이 ${monthName(card.promoEnded)}에 끝나서 기본 적립률로 계산해요. 연장됐다면 혜택 수정에서 종료월을 바꾸세요.` : `${monthName(card.promoUntil || card.promo.until)}까지 프로모션 적립률이에요.`}</p>` : ''}
     ${annualPanel(s)}
     ${s.usage.filter((u) => u.active).map((u) => `<div class="benefit">
       <div class="row"><span>${esc(u.benefit.name)}</span><span class="num">${Number.isFinite(u.cap) && !pastMonth
@@ -193,6 +194,7 @@ function todos(list, soon) {
       if (!known) out.push({ text: `<b>${esc(card.name)}</b> 실적을 알 수 없어요. 카드사 앱의 금액을 넣어 주세요.`, act: `<button class="link" data-act="report" data-id="${esc(card.id)}">넣기</button>` });
       else if (left <= 10) out.push({ text: `<b>${esc(card.name)}</b> ${won(s.toNext)} 더 쓰면 다음 달 혜택을 받아요.`, act: `<b class="warn">${until}</b>` });
     }
+    if (card.promoEnded && shiftMonth(card.promoEnded, 1) === now.slice(0, 7)) out.push({ text: `<b>${esc(card.name)}</b> 프로모션이 끝났어요. 연장됐는지 확인해 주세요.`, act: '' });
     for (const u of s.usage) {
       if (!u.active || !u.used || !Number.isFinite(u.cap) || u.left > 0) continue;
       const best = recommend(list.filter((x) => x !== s), u.benefit.keywords[0], 10000, state.txs)[0];
@@ -393,6 +395,7 @@ function editCard(card) {
     <label>실적에서 빠지는 항목<small>쉼표로 구분해요. 카드 설명서에 맞게 고쳐 주세요.</small><textarea name="exclude" rows="3">${esc(card.exclude.join(', '))}</textarea></label>
     <label>발급월<small>연간 실적과 발급 초기 실적 면제를 계산할 때 써요.</small><input type="month" name="issued" value="${esc(card.issued)}" placeholder="2026-11"></label>
     <label>실적 면제 종료월<small>카드사가 따로 알려 준 달이 있을 때만 넣어요. 이 달까지는 실적이 없어도 혜택을 줘요.</small><input type="month" name="graceUntil" value="${esc(card.graceUntil)}" placeholder="2027-01"></label>
+    ${CATALOG.find((x) => x.key === card.catalog)?.promo ? `<label>프로모션 종료월<small>이 달이 지나면 기본 적립률로 바뀌어요. 연장되면 새 종료월로 바꾸세요.</small><input type="month" name="promoUntil" value="${esc(card.promoUntil || CATALOG.find((x) => x.key === card.catalog).promo.until)}" placeholder="2027-04"></label>` : ''}
     <div class="two"><label>연회비<input name="fee" value="${esc(card.fee || '')}"></label>
     <label>연회비 청구월<small>비우면 발급월로 짐작해요.</small><input type="number" name="feeMonth" min="1" max="12" value="${esc(card.feeMonth || '')}"></label></div>
     <div id="benefits">${card.benefits.map(benefitFields).join('')}</div>
@@ -515,7 +518,7 @@ function readCard(form) {
     id: form.dataset.id || newId(), name: f.get('name').trim(), note: f.get('note').trim(),
     methods: f.getAll('method'), tiers, totalCaps: moneyList(f.get('totalCaps'), '카드 전체 월 한도'),
     exclude: words(f.get('exclude')), graceUntil: monthOf(f.get('graceUntil')), issued: monthOf(f.get('issued')),
-    image: f.get('image') || '', fee: money(f.get('fee'), '연회비'), feeMonth: +f.get('feeMonth') || null,
+    promoUntil: monthOf(f.get('promoUntil') || ''), image: f.get('image') || '', fee: money(f.get('fee'), '연회비'), feeMonth: +f.get('feeMonth') || null,
     benefits: [...form.querySelectorAll('[data-benefit]')].map((box) => {
       const g = (n) => $(`[name=${n}]`, box);
       const name = g('bname').value.trim(), type = g('type').value;
@@ -538,7 +541,7 @@ const blankCard = (method) => ({ name: method || '', methods: method ? [method] 
 
 function addFromCatalog(keys, issuedOf, method) {
   const picked = CATALOG.filter((c) => keys.includes(c.key));
-  const added = picked.map(({ key, events, art, ...c }) => ({
+  const added = picked.map(({ key, events, art, promo, ...c }) => ({
     ...structuredClone(c), id: newId(), catalog: key, methods: method ? [method] : [], graceUntil: '', issued: issuedOf(key), feeMonth: null,
     benefits: c.benefits.map((b) => ({ ...structuredClone(b), id: newId() })),
   }));

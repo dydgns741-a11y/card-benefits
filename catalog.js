@@ -17,6 +17,7 @@ export function fixOldCard(card) {
   if (card.catalog === 'hyundai-zero-ed2-point' && card.benefits.length === 2 && !card.benefits.some((b) => b.keywords.includes('식사'))) {
     return { ...card, benefits: now.benefits.map((b, i) => ({ ...structuredClone(b), id: `${card.id}-${i}` })), note: now.note };
   }
+  if (card.catalog === 'kb-coupang-wow' && card.note?.includes('끝나면 적립률을 고쳐야 해요')) return { ...card, note: now.note };
   if (card.catalog !== 'samsung-id-ev') return card;
   const untouched = [...COMMON, ...SAMSUNG_TOLLS, '대중교통', '지하철', '버스', '택시', '납입금'].join() === card.exclude.join();
   const benefits = card.benefits.map((b) => {
@@ -79,10 +80,15 @@ export const CATALOG = [
       { name: '모든 가맹점 1%', type: 'rate', value: 1, caps: [10000], keywords: ['*'] },
     ],
     events: [{ kind: '이벤트', title: '쿠팡 와우카드 적립 프로모션 종료', date: '2027-04-30' }],
-    note: `2026.11.1부터 2027.4.30까지의 프로모션 조건이에요. 끝나면 적립률을 고쳐야 해요.
-카페 추가 적립은 스타벅스, 투썸, 메가커피와 소상공인 카페만 돼요. 다른 프랜차이즈 카페는 실제보다 많이 계산될 수 있어요.
+    promo: { until: '2027-04', after: { // 끝난 뒤의 기본 적립. null이면 없어지는 혜택
+      '쿠팡·쿠팡이츠·쿠팡플레이 3.5%': { name: '쿠팡·쿠팡이츠·쿠팡플레이 2%', value: 2, caps: [20000] },
+      '카페 추가 1%': null, '편의점 추가 1%': null, '해외 추가 1%': null,
+      '모든 가맹점 1%': { name: '모든 가맹점 0.2%', value: 0.2, caps: [2000] },
+    } },
+    note: `2026.11.1부터 2027.4.30까지는 프로모션 적립률이에요. 끝나면 기본 적립률(쿠팡 2% 월 2만원, 그 외 0.2% 월 2천원)로 자동으로 바뀌어요. 연장되면 혜택 수정에서 프로모션 종료월을 바꾸세요.
+카페와 편의점 추가 적립은 매장에서 실물카드, KB Pay, 삼성페이로 결제할 때만 돼요. 네이버페이 등 다른 간편결제나 키오스크, 앱 결제는 실제보다 많이 계산될 수 있어요.
 적립에서 빠지는 항목은 확인하지 못해서 일반적인 기준을 넣었어요.
-출처: KB국민카드 이벤트 페이지, 헤럴드경제.`,
+출처: KB국민카드 이벤트 페이지, KB의 생각(2026.11.16).`,
   },
   {
     key: 'shinhan-narasarang-2026', name: '신한 나라사랑 체크', aliases: ['나라사랑'],
