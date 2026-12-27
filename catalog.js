@@ -34,7 +34,7 @@ export const CATALOG = [
     art: { bg: 'linear-gradient(135deg,#14213f,#2f4678)', fg: '#e9d9ae', label: 'ALL',
       img: 'https://static.toss.im/assets/credit-card/25082002.png' },
     tiers: [500000], totalCaps: [], fee: 500000, graceMonths: 1,
-    annual: [{ min: 10000000, reward: '다음 해 14,000포인트' }, { min: 20000000, reward: '보너스 5,000포인트' }],
+    annual: [{ min: 10000000, reward: '다음 해 14,000포인트', value: Math.round(14000 * POINT) }, { min: 20000000, reward: '보너스 5,000포인트', value: Math.round(5000 * POINT) }],
     exclude: [...COMMON, '보육료', '유치원', '교통카드', '고속버스'],
     benefits: [
       { name: '아코르 호텔 5포인트', type: 'rate', value: perPoint(5), caps: [CAP_4000P], group: 'special',

@@ -181,6 +181,61 @@ function cardPanel(s) {
   </section>`;
 }
 
+/** 현황 맨 위에 보여줄, 지금 챙길 것만 모은다. */
+function todos(list, soon) {
+  const now = today(), [y, m, d] = now.split('-').map(Number);
+  const left = new Date(y, m, 0).getDate() - d, until = left ? `${left}일 남음` : '오늘까지';
+  const out = [];
+  for (const s of list) {
+    const { card } = s;
+    if (card.tiers.length && s.nextTier < 0) {
+      const known = card.reported?.[now.slice(0, 7)] || state.txs.some((t) => belongsTo(card, t));
+      if (!known) out.push({ text: `<b>${esc(card.name)}</b> 실적을 알 수 없어요. 카드사 앱의 금액을 넣어 주세요.`, act: `<button class="link" data-act="report" data-id="${esc(card.id)}">넣기</button>` });
+      else if (left <= 10) out.push({ text: `<b>${esc(card.name)}</b> ${won(s.toNext)} 더 쓰면 다음 달 혜택을 받아요.`, act: `<b class="warn">${until}</b>` });
+    }
+    for (const u of s.usage) {
+      if (!u.active || !u.used || !Number.isFinite(u.cap) || u.left > 0) continue;
+      const best = recommend(list.filter((x) => x !== s), u.benefit.keywords[0], 10000, state.txs)[0];
+      out.push({ text: `<b>${esc(card.name)}</b> ${esc(u.benefit.name)} 한도를 다 썼어요.${best?.gain ? ` 다음 추천: ${esc(best.status.card.name)}` : ''}`, act: '' });
+    }
+  }
+  const age = state.importedAt ? Math.round((Date.parse(now) - Date.parse(state.importedAt)) / 864e5) : 0;
+  if (age >= 14) out.push({ text: `뱅크샐러드 파일을 올린 지 ${age}일 됐어요.`, act: '' });
+  for (const x of soon) out.push({ text: esc(x.title), act: `<b>${dday(x.days)}</b>` });
+  return out.length ? `<h2>챙길 것</h2><ul class="list panel">${out.map((x) => `<li class="row"><span>${x.text}</span>${x.act}</li>`).join('')}</ul>` : '';
+}
+
+/** 최근 12개월에 받은 혜택과 연회비를 비교한다. */
+function yearly() {
+  const end = thisMonth(), first = state.txs[0]?.date.slice(0, 7) ?? end;
+  const from = first > shiftMonth(end, -11) ? first : shiftMonth(end, -11);
+  const sums = new Map();
+  let current = [];
+  for (let m = from; m <= end; m = shiftMonth(m, 1)) {
+    current = statuses(m);
+    for (const s of current) sums.set(s.card.id, (sums.get(s.card.id) || 0) + s.gained);
+  }
+  return { from, end, rows: current.map(({ card, annual }) => {
+    const gained = sums.get(card.id), rewards = annual?.done ?? [], fee = card.fee || 0, extra = card.extra || 0;
+    return { card, gained, rewards, fee, extra, net: gained + rewards.reduce((n, a) => n + (a.value || 0), 0) + extra - fee, seen: state.txs.some((t) => belongsTo(card, t)) };
+  }) };
+}
+
+function openYearly() {
+  const { from, end, rows } = yearly(), ym = (m) => m.replace('-', '.');
+  const line = (name, value) => `<div class="row mute"><span>${name}</span><span class="num">${value}</span></div>`;
+  openSheet(`<form data-form="yearly"><h2>카드별 1년 손익</h2>
+    <p class="mute">${ym(from)}~${ym(end)}에 받은 혜택에서 1년 연회비를 뺐어요. 지금 혜택 조건으로 어림한 금액이에요.</p>
+    ${rows.map((r) => `<section class="panel"><div class="row"><span class="who">${artOf(r.card)}<b>${esc(r.card.name)}</b></span>
+      <b class="num ${r.net < 0 ? 'warn' : ''}">${r.net > 0 ? '+' : ''}${won(r.net)}</b></div>
+      ${r.seen ? '' : '<p class="warn">결제내역이 없어서 받은 혜택을 알 수 없어요.</p>'}
+      ${line('받은 혜택', won(r.gained))}${r.rewards.map((a) => line(`${esc(a.reward)} (조건 달성)`, won(a.value || 0))).join('')}
+      ${line('연회비', r.fee ? `-${won(r.fee)}` : '없음')}
+      <label>내역에 안 나오는 혜택<small>라운지, 바우처, 보험처럼 1년 동안 받은 것을 금액으로 적어요.</small><input name="${esc(r.card.id)}" value="${r.card.extra || ''}" placeholder="0" inputmode="numeric" autocomplete="off"></label></section>`).join('')}
+    <p class="warn" data-error></p>
+    <div class="actions"><button class="main">저장하고 다시 계산</button><button type="button" data-act="close">닫기</button></div></form>`);
+}
+
 const unregistered = (all) => {
   const known = new Set([...state.cards.flatMap((c) => c.methods), ...(all ? [] : state.hidden)]);
   const count = new Map();
@@ -217,7 +272,7 @@ const views = {
     const last = state.txs.findLast((t) => !t.manual)?.date;
     const manual = state.txs.filter((t) => t.manual).length;
     const first = state.txs[0]?.date.slice(0, 7) ?? month;
-    const nav = `<div class="actions">${pastMonth ? '' : '<button data-act="sms">결제 문자 붙여넣기</button>'}${month > first ? `<button data-act="month" data-month="${shiftMonth(month, -1)}">${monthName(shiftMonth(month, -1))} 보기</button>` : ''}${pastMonth ? `<button data-act="month" data-month="${shiftMonth(month, 1)}">${monthName(shiftMonth(month, 1))} 보기</button>` : ''}</div>`;
+    const nav = `<div class="actions">${pastMonth ? '' : '<button data-act="sms">결제 문자 붙여넣기</button>'}${month > first ? `<button data-act="month" data-month="${shiftMonth(month, -1)}">${monthName(shiftMonth(month, -1))} 보기</button>` : ''}${pastMonth ? `<button data-act="month" data-month="${shiftMonth(month, 1)}">${monthName(shiftMonth(month, 1))} 보기</button>` : ''}${!pastMonth && state.cards.length ? '<button data-act="yearly">1년 손익</button>' : ''}</div>`;
     if (pastMonth) {
       return `<h1>${monthName(month)} 예상 혜택 <span class="num">${won(got)}</span></h1>
         <p class="mute">지금 등록된 혜택 조건으로 계산했어요. 그때 조건과 다를 수 있어요.${month === first ? ' 올린 내역의 첫 달이라 그 전달 실적은 알 수 없어요.' : ''}</p>${demoBanner()}${nav}${list.map(cardPanel).join('')}`;
@@ -226,7 +281,7 @@ const views = {
       <p class="mute">${last ? `${md(last)} 결제까지 반영했어요.` : '아직 올린 파일이 없어요.'}${manual ? ` 직접 기록한 ${manual}건도 포함했어요.` : ''} 실제 청구 금액과 다를 수 있어요.</p>
       ${demoBanner()}
       ${nav}
-      ${soon.length ? `<div class="panel">${soon.map((x) => `<div class="row"><span>${esc(x.title)}</span><b>${dday(x.days)}</b></div>`).join('')}</div>` : ''}
+      ${todos(list, soon)}
       ${list.map(cardPanel).join('')}
       ${unregisteredPanel()}`;
   },
@@ -582,6 +637,16 @@ const forms = {
     const skipped = items.length - added;
     toast(`${added}건을 기록했어요.${skipped ? ` 이미 있는 ${skipped}건은 뺐어요.` : ''}`);
   },
+  yearly(form) {
+    try {
+      const f = new FormData(form);
+      const cards = state.cards.map((c) => ({ ...c, extra: money(f.get(c.id), c.name) || 0 }));
+      if (save({ cards })) openYearly();
+    } catch (e) {
+      if (!(e instanceof InputError)) throw e;
+      $('[data-error]', form).textContent = e.message;
+    }
+  },
   report(form) {
     const card = state.cards.find((c) => c.id === form.dataset.id), reported = { ...card.reported }, d = new Date();
     const at = `${today()}${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -609,6 +674,7 @@ const acts = {
   tab: (b) => { tab = b.dataset.tab; pastMonth = ''; render(); scrollTo(0, 0); },
   month: (b) => { pastMonth = b.dataset.month < thisMonth() ? b.dataset.month : ''; render(); scrollTo(0, 0); },
   report: (b) => openReport(b.dataset.id),
+  yearly: openYearly,
   hide: (b) => save({ hidden: [...state.hidden, b.dataset.method] }),
   unhide: () => save({ hidden: [] }),
   demo: () => save(demoState(today())),

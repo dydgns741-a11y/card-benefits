@@ -31,7 +31,7 @@ summary { min-height: 44px; padding: 10px 0; color: var(--accent); font-size: 14
 .num { font-variant-numeric: tabular-nums; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 12px 0; }
 .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.row > :last-child { text-align: right; flex-shrink: 0; }
+.row > :last-child:not(:first-child) { text-align: right; flex-shrink: 0; }
 .big { font-size: 22px; font-weight: 700; }
 .head { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
 .head > div { min-width: 0; }
