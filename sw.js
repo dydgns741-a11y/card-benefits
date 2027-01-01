@@ -1,6 +1,6 @@
 // 온라인이면 최신 파일을, 오프라인이면 저장해 둔 파일을 쓴다.
 const CACHE = 'card-benefits-v1';
-const FILES = ['./', 'style.css', 'app.js', 'core.js', 'importer.js', 'sms.js', 'catalog.js', 'demo.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const FILES = ['./', 'style.css', 'app.js', 'core.js', 'ledger.js', 'importer.js', 'sms.js', 'catalog.js', 'demo.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();

@@ -19,6 +19,7 @@ export function demoState(today) {
         benefits: [{ id: 'b1', name: '주유 5% 할인', keywords: ['주유', '충전소'], type: 'rate', value: 5, caps: [15000] }] },
     ],
     events: [{ id: 'demo-e', kind: '바우처', title: '예시 영화 쿠폰 만료', date: new Date(Date.parse(today) + 6 * 864e5).toISOString().slice(0, 10) }],
+    incomes: [{ ...tx(`${month}-01`, '예시 회사', '급여', 2500000, '예시 통장') }, { ...tx(`${prev}-01`, '예시 회사', '급여', 2500000, '예시 통장') }],
     txs: [
       tx(`${prev}-05`, '이마트', '식비', 210000, A), tx(`${prev}-17`, '온라인몰', '쇼핑', 160000, A),
       tx(`${prev}-20`, '예시주유소', '자동차', 120000, B),

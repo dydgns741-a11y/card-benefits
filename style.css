@@ -47,6 +47,14 @@ summary { min-height: 44px; padding: 10px 0; color: var(--accent); font-size: 14
 .bar { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; margin: 6px 0; }
 .bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
 .bar.full i { background: var(--mute); }
+.bar.over i { background: var(--warn); }
+button.entry { display: block; width: 100%; padding: 12px 0; border: 0; border-radius: 0; background: none; text-align: left; font-weight: 400; }
+.list li:has(> .entry) { padding: 0; }
+.entry .bar { margin-bottom: 0; }
+.months .entry { display: grid; grid-template-columns: 3.2em 1fr auto; align-items: center; gap: 10px; }
+.months .bar { margin: 0; }
+.months [aria-current] { font-weight: 700; }
+form:has([name="kind"][value="income"]:checked) [data-spend] { display: none; }
 .benefit { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--line); }
 .list { list-style: none; padding: 4px 16px; }
 .list li { padding: 12px 0; border-top: 1px solid var(--line); }
@@ -83,7 +91,7 @@ nav {
   position: fixed; inset: auto 0 0; display: flex; justify-content: center; background: var(--panel);
   border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom);
 }
-nav button { flex: 1; max-width: 160px; min-height: 56px; padding: 8px 4px; border: 0; border-radius: 0; background: none; color: var(--mute); font-size: 14px; }
+nav button { flex: 1; max-width: 160px; min-height: 56px; padding: 8px 2px; border: 0; border-radius: 0; background: none; color: var(--mute); font-size: 14px; white-space: nowrap; }
 nav button[aria-current] { color: var(--accent); box-shadow: inset 0 3px var(--accent); }
 
 dialog {

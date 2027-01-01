@@ -173,7 +173,7 @@ export function rowsToTransactions(sheets) {
     const head = Array.from(rows[h], (c) => String(c ?? '').trim());
     const at = (row, name) => { const i = head.indexOf(name); return i < 0 ? '' : row[i] ?? ''; };
     const text = (row, name) => String(at(row, name)).trim();
-    const txs = [];
+    const txs = [], incomes = [];
     let foreign = 0;
     for (const row of rows.slice(h + 1)) {
       const date = toDate(at(row, '날짜'));
@@ -181,10 +181,10 @@ export function rowsToTransactions(sheets) {
       const amount = typeof raw === 'number' ? raw : Number(String(raw).replace(/[,\s원]/g, '') || NaN);
       if (!date || !Number.isFinite(amount) || amount === 0) continue;
       const kind = text(row, '타입');
-      if (head.includes('타입') && kind !== '지출' && kind !== '이체') continue;
+      if (head.includes('타입') && !['지출', '이체', '수입'].includes(kind)) continue;
       const currency = text(row, '화폐').toUpperCase(), abroad = currency && currency !== 'KRW' && currency !== '원';
       if (abroad && !WON_PER[currency]) { foreign++; continue; }
-      txs.push({
+      (kind === '수입' ? incomes : txs).push({
         date, time: toTime(at(row, '시간') === '' ? at(row, '날짜') : at(row, '시간')),
         name: text(row, '내용'), cat: text(row, '대분류'), sub: abroad ? `${text(row, '소분류')} 해외` : text(row, '소분류'),
         method: text(row, '결제수단'), amount: abroad ? Math.round(amount * WON_PER[currency]) : amount,
@@ -195,7 +195,7 @@ export function rowsToTransactions(sheets) {
     const spend = txs.filter((t) => !t.transfer);
     const sign = spend.filter((t) => t.amount < 0).length >= spend.length / 2 ? -1 : 1;
     txs.forEach((t) => { t.amount *= sign; });
-    return { txs: txs.filter((t) => !t.transfer || t.amount > 0), foreign };
+    return { txs: txs.filter((t) => !t.transfer || t.amount > 0), incomes, foreign };
   }
   throw new Error('"가계부 내역" 표를 찾지 못했어요. 날짜, 내용, 금액, 결제수단 열이 있는 파일인지 확인해 주세요.');
 }

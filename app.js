@@ -2,12 +2,13 @@ import { importFile, PasswordError } from './importer.js';
 import {
   afterPromo, alreadyLogged, belongsTo, cardStatus, countsForPerformance, describePlace, matchesAlias, mergeImport, parseWon, parseWonList, recommend, shiftMonth, toIcs, txKey, upcoming, words,
 } from './core.js';
+import { byCategory, entries, INCOME_CATS, inMonth, mergeIncomes, setCategory, SKIP, SPEND_CATS, sum } from './ledger.js';
 import { demoState } from './demo.js';
 import { parseSms } from './sms.js';
 import { CATALOG, fixOldCard } from './catalog.js';
 
 const KEY = 'card-benefits';
-const EMPTY = { v: 1, cards: [], txs: [], events: [], overrides: {}, hidden: [], importedAt: null };
+const EMPTY = { v: 1, cards: [], txs: [], events: [], overrides: {}, hidden: [], incomes: null, cats: {}, budget: null, importedAt: null };
 const DEFAULT_EXCLUDE = '상품권, 선불카드, 관리비, 국세, 지방세, 등록금, 연회비, 수수료, 현금서비스, 카드론';
 
 const $ = (s, root = document) => root.querySelector(s);
@@ -289,7 +290,7 @@ const views = {
     const got = list.reduce((n, s) => n + s.gained, 0);
     const soon = upcoming(state.cards, state.events, today()).filter((x) => x.days >= 0 && x.days <= 14);
     const last = state.txs.findLast((t) => !t.manual)?.date;
-    const manual = state.txs.filter((t) => t.manual).length;
+    const manual = state.txs.filter((t) => t.manual && t.cardId).length;
     const first = state.txs[0]?.date.slice(0, 7) ?? month;
     const nav = `<div class="actions">${pastMonth ? '' : '<button data-act="sms">결제 문자 붙여넣기</button>'}${month > first ? `<button data-act="month" data-month="${shiftMonth(month, -1)}">${monthName(shiftMonth(month, -1))} 보기</button>` : ''}${pastMonth ? `<button data-act="month" data-month="${shiftMonth(month, 1)}">${monthName(shiftMonth(month, 1))} 보기</button>` : ''}${!pastMonth && state.cards.length ? '<button data-act="yearly">1년 손익</button>' : ''}</div>`;
     if (pastMonth) {
@@ -303,6 +304,41 @@ const views = {
       ${todos(list, soon)}
       ${list.map(cardPanel).join('')}
       ${unregisteredPanel()}`;
+  },
+
+  ledger() {
+    if (!state.txs.length && !state.incomes?.length) {
+      return `<h1>가계부</h1><p class="mute">뱅크샐러드 파일을 올리면 지출과 수입이 자동으로 정리돼요.</p>${importForm()}<button data-act="add-entry">직접 기록하기</button>`;
+    }
+    const month = pastMonth || thisMonth(), { spend, income } = entries(state);
+    const mine = inMonth(spend, month), spent = sum(mine), earned = sum(inMonth(income, month));
+    const files = state.txs.filter((t) => !t.manual), start = files[0]?.date ?? month, last = files.at(-1)?.date ?? '';
+    // 파일이 월초부터 있는 달만 다른 달과 비교한다.
+    const full = +start.slice(8, 10) <= 3 ? start.slice(0, 7) : shiftMonth(start.slice(0, 7), 1);
+    const prev = shiftMonth(month, -1), day = pastMonth ? 31 : last.startsWith(month) ? +last.slice(8, 10) : 0;
+    const diff = day && prev >= full ? sum(inMonth(spend, month, day)) - sum(inMonth(spend, prev, day)) : null;
+    const cats = byCategory(mine), top = Math.max(1, ...cats.filter((c) => c.cat !== SKIP).map((c) => c.amount));
+    const budget = state.budget || {}, left = (budget.total || 0) - spent;
+    const daysLeft = new Date(+month.slice(0, 4), +month.slice(5), 0).getDate() - +today().slice(8, 10) + 1;
+    const months = Array.from({ length: 6 }, (_, i) => shiftMonth(month, i - 5)).filter((m) => m >= full);
+    const totals = months.map((m) => sum(inMonth(spend, m))), most = Math.max(1, ...totals);
+    const monthButton = (m) => `<button data-act="month" data-month="${m}">${monthName(m)} 보기</button>`;
+    return `<h1>${monthName(month)} 쓴 돈 <span class="num">${won(spent)}</span></h1>
+      <p class="mute">${state.incomes ? `수입 ${won(earned)}, 수입에서 지출을 빼면 <b>${won(earned - spent)}</b>` : '수입은 뱅크샐러드 파일을 다시 올리면 채워져요.'}
+      ${diff === null ? '' : `<br>${pastMonth ? '전달' : `지난달 ${day}일까지`}보다 ${won(Math.abs(diff))} ${diff > 0 ? '더' : '덜'} 썼어요.`}
+      ${!pastMonth && last ? `<br>파일은 ${md(last)} 결제까지 있어요.` : ''}</p>${demoBanner()}
+      <div class="actions"><button class="main" data-act="add-entry">직접 기록</button><button data-act="budget">예산</button>${month > start.slice(0, 7) ? monthButton(prev) : ''}${pastMonth ? monthButton(shiftMonth(month, 1)) : ''}</div>
+      ${budget.total ? `<section class="panel"><div class="row"><span>한 달 예산 <span class="mute">${won(budget.total)}</span></span><b class="num ${left < 0 ? 'warn' : ''}">${left < 0 ? `${won(-left)} 넘음` : `${won(left)} 남음`}</b></div>
+        ${meter(spent, budget.total, left < 0)}${!pastMonth && left > 0 ? `<p class="mute">오늘부터 하루 ${won(Math.floor(left / daysLeft))}씩 쓸 수 있어요.</p>` : ''}</section>` : ''}
+      <h2>어디에 썼나</h2>
+      ${cats.length ? `<ul class="list panel">${cats.map((c) => {
+        const limit = budget.cats?.[c.cat], rest = limit - c.amount;
+        return `<li><button class="entry" data-act="entries" data-kind="spend" data-cat="${esc(c.cat)}"><div class="row"><span>${esc(c.cat)} <span class="mute">${c.count}건${c.cat === SKIP || spent <= 0 ? '' : ` · ${Math.round((c.amount / spent) * 100)}%`}</span></span><span class="num">${won(c.amount)}</span></div>
+          ${c.cat === SKIP ? '' : meter(c.amount, top, rest < 0)}${limit ? `<span class="${rest < 0 ? 'warn' : 'mute'}">예산 ${won(limit)}${rest < 0 ? `보다 ${won(-rest)} 더 썼어요` : ` 중 ${won(rest)} 남음`}</span>` : ''}</button></li>`;
+      }).join('')}</ul>` : `<p class="panel">${monthName(month)} 지출이 아직 없어요.${pastMonth ? '' : ' 파일을 새로 올리거나 직접 기록해 보세요.'}</p>`}
+      <div class="actions"><button data-act="entries" data-kind="spend" data-cat="">전체 지출 내역</button>${state.incomes?.length ? '<button data-act="entries" data-kind="income" data-cat="">수입 내역</button>' : ''}</div>
+      ${months.length > 1 ? `<h2>달마다 쓴 돈</h2><ul class="list panel months">${months.map((m, i) => `<li><button class="entry" data-act="month" data-month="${m}" ${m === month ? 'aria-current="true"' : ''}><span>${+m.slice(5)}월</span>${meter(totals[i], most)}<span class="num">${won(totals[i])}</span></button></li>`).join('')}</ul>` : ''}
+      <p class="mute">카드대금과 내 계좌 사이의 이체는 두 번 세지 않게 뺐어요. 취소한 결제도 빠져요.</p>`;
   },
 
   pick() {
@@ -513,6 +549,73 @@ function showTxs(id) {
     <div class="actions"><button data-act="close">닫기</button></div>`);
 }
 
+/* ---------- 가계부 입력창 ---------- */
+
+const meter = (v, max, over) => `<div class="bar ${over ? 'over' : ''}"><i style="width:${Math.max(0, Math.min(100, (v / max) * 100))}%"></i></div>`;
+let listing = { kind: 'spend', cat: '' }; // 마지막으로 연 내역 목록. 분류를 고친 뒤 여기로 돌아온다
+
+function openEntries() {
+  const { kind, cat } = listing, month = pastMonth || thisMonth();
+  openSheet(`<h2>${monthName(month)} ${esc(cat) || (kind === 'income' ? '수입' : '지출')}</h2>
+    <p class="mute">누르면 분류를 바꿀 수 있어요.</p>
+    <input id="find" type="search" placeholder="가게 이름이나 분류로 찾기" aria-label="내역 찾기" autocomplete="off">
+    <div id="found"></div><div class="actions"><button data-act="close">닫기</button></div>`);
+  renderEntries('');
+}
+
+function renderEntries(text) {
+  const { kind, cat } = listing, q = text.trim().toLowerCase();
+  const found = inMonth(entries(state)[kind], pastMonth || thisMonth())
+    .filter((t) => (!cat || t.label === cat) && (!q || `${t.name} ${t.label}`.toLowerCase().includes(q))).toReversed();
+  const from = (t) => t.method || state.cards.find((c) => c.id === t.cardId)?.name || '현금·기타';
+  $('#found').innerHTML = found.length ? `<p>${found.length}건, <b>${won(sum(found))}</b></p><ul class="list panel">${found.map((t) => `<li><button class="entry" data-act="entry" data-key="${esc(t.key)}">
+    <div class="row"><span>${esc(t.name)}</span><span class="num">${won(t.amount)}</span></div>
+    <span class="mute">${md(t.date)} · ${esc(t.label)} · ${esc(from(t))}${t.manual ? ' · 직접 기록' : ''}</span></button></li>`).join('')}</ul>` : '<p>내역이 없어요.</p>';
+}
+
+/** 기본 분류에 지금 쓰고 있는 분류를 더한다. */
+const catNames = (kind) => [...new Set([...(kind === 'income' ? INCOME_CATS : SPEND_CATS), ...entries(state)[kind].map((t) => t.label)])].filter((c) => c !== SKIP);
+const catOptions = (kind, now) => catNames(kind).map((c) => `<option ${c === now ? 'selected' : ''}>${esc(c)}</option>`).join('');
+
+function openEntry(key) {
+  const all = entries(state)[listing.kind], t = all.find((x) => x.key === key), same = all.filter((x) => x.name === t.name);
+  openSheet(`<form data-form="entry" data-key="${esc(key)}"><h2>분류 바꾸기</h2>
+    <p><b>${esc(t.name)}</b><br>${md(t.date)} ${esc(t.time)} · ${won(t.amount)}</p>
+    <label>분류<select name="cat">${catOptions(listing.kind, t.label)}<option ${t.label === SKIP ? 'selected' : ''}>${SKIP}</option></select></label>
+    <label>새 분류 만들기<small>목록에 없을 때만 적어요.</small><input name="fresh" maxlength="20" autocomplete="off"></label>
+    <label class="check"><input type="checkbox" name="all" ${new Set(same.map((x) => x.label)).size === 1 ? 'checked' : ''}><span>이 가게는 모두 이 분류로<small>지금까지 ${same.length}건과 앞으로 올릴 내역에도 적용해요.</small></span></label>
+    <p class="mute">가계부에서만 바뀌고 카드 실적과 혜택 계산은 그대로예요. "${SKIP}"는 돌려받은 돈처럼 내 지출이 아닌 것에 쓰세요.</p>
+    <div class="actions"><button class="main">저장</button><button type="button" data-act="back-entries">목록으로</button>
+    ${t.manual ? `<button type="button" class="danger" data-act="drop-entry" data-id="${esc(t.id)}">기록 삭제</button>` : ''}</div></form>`);
+}
+
+function openAdd() {
+  if (state.demo) return toast('예시를 먼저 지워 주세요.');
+  const date = pastMonth ? `${pastMonth}-01` : today();
+  openSheet(`<form data-form="add"><h2>직접 기록</h2>
+    <p class="mute">현금처럼 뱅크샐러드에 없는 것만 적으면 돼요.</p>
+    <fieldset><legend>종류</legend><label class="check"><input type="radio" name="kind" value="spend" checked>지출</label><label class="check"><input type="radio" name="kind" value="income">수입</label></fieldset>
+    <label>금액<input name="amount" inputmode="decimal" placeholder="15000이나 1만5천" required autocomplete="off"></label>
+    <label>내용<input name="name" placeholder="시장, 축의금, 용돈" required maxlength="40" autocomplete="off"></label>
+    <label>날짜<input type="date" name="date" value="${date}" max="${today()}" required></label>
+    <label data-spend>분류<select name="spendCat">${catOptions('spend', '미분류')}</select></label>
+    <label data-spend>결제 방법<small>카드를 고르면 그 카드 실적에도 들어가고, 나중에 올린 파일에 그 기간이 있으면 파일 내용으로 바뀌어요.</small><select name="card"><option value="">현금·기타</option>${state.cards.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>
+    <p class="mute">수입의 분류는 저장한 뒤 수입 내역에서 바꿀 수 있어요.</p>
+    <p class="warn" data-error></p>
+    <div class="actions"><button class="main">저장</button><button type="button" data-act="close">취소</button></div></form>`);
+}
+
+function openBudget() {
+  const { spend } = entries(state), months = [1, 2, 3].map((n) => shiftMonth(thisMonth(), -n)).filter((m) => inMonth(spend, m).length);
+  const recent = months.flatMap((m) => inMonth(spend, m)), avg = (n) => (months.length ? `최근 ${months.length}달 평균 ${won(Math.max(0, n) / months.length)}` : '');
+  const used = new Map(byCategory(recent).map((c) => [c.cat, c.amount])), b = state.budget || {};
+  openSheet(`<form data-form="budget"><h2>한 달 예산</h2><p class="mute">비워 두면 예산 없이 쓴 돈만 보여요.</p>
+    <label>전체<small>${avg(sum(recent))}</small><input name="total" value="${b.total || ''}" placeholder="예: 300만" autocomplete="off"></label>
+    ${catNames('spend').sort((x, y) => (used.get(y) || 0) - (used.get(x) || 0)).map((c) => `<label>${esc(c)}<small>${avg(used.get(c) || 0)}</small><input name="cat:${esc(c)}" value="${b.cats?.[c] || ''}" autocomplete="off"></label>`).join('')}
+    <p class="warn" data-error></p>
+    <div class="actions"><button class="main">저장</button><button type="button" data-act="close">취소</button></div></form>`);
+}
+
 /* ---------- 저장 ---------- */
 
 class InputError extends Error {}
@@ -590,12 +693,47 @@ async function shareFile(name, type, text) {
 }
 
 const forms = {
+  entry(form) {
+    const all = entries(state)[listing.kind], t = all.find((x) => x.key === form.dataset.key);
+    const cat = form.fresh.value.trim() || form.cat.value;
+    if (save({ cats: setCategory(state.cats, t, cat, form.all.checked, all.filter((x) => x.name === t.name)) })) openEntries();
+  },
+  add(form) {
+    try {
+      const f = new FormData(form), amount = money(f.get('amount'), '금액'), income = f.get('kind') === 'income', now = new Date();
+      if (!amount) throw new InputError('금액을 적어 주세요.');
+      const date = f.get('date'), time = date === today() ? `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}` : '12:00';
+      const item = { id: newId(), manual: true, date, time, name: f.get('name').trim(), cat: income ? '미분류' : f.get('spendCat'), sub: '', amount, method: '' };
+      const sorted = (list) => list.sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1));
+      if (!save(income ? { incomes: sorted([...(state.incomes || []), item]) } : { txs: sorted([...state.txs, { ...item, cardId: f.get('card') }]) })) return;
+      sheet.close();
+      toast(`${income ? '수입' : '지출'} ${won(amount)}을 기록했어요.`);
+    } catch (e) {
+      if (!(e instanceof InputError)) throw e;
+      showError(form, e.message);
+    }
+  },
+  budget(form) {
+    try {
+      const cats = {};
+      let total = null;
+      for (const [name, v] of new FormData(form)) {
+        const n = money(v, name === 'total' ? '전체' : name.slice(4));
+        if (name === 'total') total = n;
+        else if (n) cats[name.slice(4)] = n;
+      }
+      if (save({ budget: { total, cats } })) sheet.close();
+    } catch (e) {
+      if (!(e instanceof InputError)) throw e;
+      showError(form, e.message);
+    }
+  },
   async import(form) {
     const button = $('button', form), file = form.file.files[0];
     button.disabled = true;
     button.textContent = '읽는 중';
     try {
-      const { txs: read, foreign } = await importFile(await file.arrayBuffer(), form.password.value);
+      const { txs: read, incomes, foreign } = await importFile(await file.arrayBuffer(), form.password.value);
       const isCard = (m) => state.cards.some((c) => c.methods.includes(m) || matchesAlias(c, m)) || CATALOG.some((c) => matchesAlias(c, m));
       const txs = read.filter((t) => !t.transfer || isCard(t.method));
       if (!txs.length) throw new Error('파일에 지출 내역이 없어요.');
@@ -603,8 +741,8 @@ const forms = {
       const old = state.demo ? [] : state.txs, seen = new Set(old.map((t) => t.method));
       const fresh = [...new Set(txs.map((t) => t.method))].filter((m) => m && !seen.has(m) && !state.cards.some((c) => c.methods.includes(m)));
       const cards = state.demo ? [] : linkMethods(state.cards, fresh);
-      if (!save({ ...base, cards, txs: mergeImport(old, txs, cards), importedAt: today() })) return;
-      tab = 'home';
+      if (!save({ ...base, cards, txs: mergeImport(old, txs, cards), incomes: mergeIncomes(state.demo ? [] : state.incomes || [], incomes, txs), importedAt: today() })) return;
+      if (tab !== 'ledger') tab = 'home';
       pastMonth = '';
       render();
       scrollTo(0, 0);
@@ -710,6 +848,15 @@ const acts = {
   quick: (b) => { query = b.dataset.q; $('#q').value = query; renderResult(); },
   txs: (b) => showTxs(b.dataset.id),
   sms: openSms,
+  entries: (b) => { listing = { kind: b.dataset.kind, cat: b.dataset.cat }; openEntries(); },
+  entry: (b) => openEntry(b.dataset.key),
+  'back-entries': openEntries,
+  'drop-entry': (b) => {
+    const keep = (t) => t.id !== b.dataset.id;
+    if (confirm('이 기록을 지울까요?') && save({ txs: state.txs.filter(keep), incomes: state.incomes && state.incomes.filter(keep) })) openEntries();
+  },
+  'add-entry': openAdd,
+  budget: openBudget,
   catalog: openCatalog,
   paid: (b) => {
     const card = state.cards.find((c) => c.id === b.dataset.id), now = new Date();
@@ -743,7 +890,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
   if (b) acts[b.dataset.act](b);
 });
-sheet.addEventListener('input', (e) => { e.target.dataset.touched = '1'; if (!e.target.dataset.tx && !['catalog', 'link'].includes(e.target.form?.dataset.form)) edited = true; });
+sheet.addEventListener('input', (e) => { e.target.dataset.touched = '1'; if (!e.target.dataset.tx && e.target.id !== 'find' && !['catalog', 'link'].includes(e.target.form?.dataset.form)) edited = true; });
 sheet.addEventListener('click', (e) => {
   const r = sheet.getBoundingClientRect();
   const outside = e.target === sheet && (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right);
@@ -755,6 +902,7 @@ document.addEventListener('submit', (e) => {
 });
 document.addEventListener('input', (e) => {
   if (e.target.form?.dataset.form === 'sms' && e.target.name === 'text') { renderSms(e.target.value); return; }
+  if (e.target.id === 'find') { renderEntries(e.target.value); return; }
   if (e.target.id === 'q') query = e.target.value;
   else if (e.target.id === 'amt') amountText = e.target.value;
   else return;
